@@ -40,8 +40,8 @@ interface MarkerCandidateQueue {
 	cursor: number
 }
 
-function markerCandidateKey(...parts: Array<string | number>): string {
-	return JSON.stringify(parts)
+function markerCandidateKey(kind: string, marker: string, first: string | number = '', second: string | number = ''): string {
+	return `${kind}\0${marker}\0${first}\0${second}`
 }
 
 function markerCandidateQueues(bookmarks: readonly Bookmark[]): Map<string, MarkerCandidateQueue> {
@@ -205,6 +205,19 @@ function createMarkerBookmark(occurrence: CodeMarkerOccurrence, lines: readonly 
 	return bookmark
 }
 
+function findFileNodeByPathKey(container: BookmarkSet, pathKey: string): Bookmark | undefined {
+	for (const item of container.values) {
+		if (item.isFile && bookmarkPathKey(item.path) === pathKey) return item
+	}
+	for (const item of container.values) {
+		if (item.subs.size > 0) {
+			const nested = findFileNodeByPathKey(item.subs, pathKey)
+			if (nested) return nested
+		}
+	}
+	return undefined
+}
+
 export function synchronizeCodeMarkerBookmarks(
 	root: BookmarkSet,
 	pathValue: string,
@@ -212,14 +225,15 @@ export function synchronizeCodeMarkerBookmarks(
 	occurrences: readonly CodeMarkerOccurrence[],
 ): CodeMarkerSyncResult {
 	const pathRel = canonicalBookmarkPath(pathValue)
-	let fileNode = allBookmarks(root).find(bookmark => bookmark.isFile && bookmarkPathKey(bookmark.path) === bookmarkPathKey(pathRel))
+	const pathRelKey = bookmarkPathKey(pathRel)
+	let fileNode = findFileNodeByPathKey(root, pathRelKey)
 	if (!fileNode && occurrences.length === 0) return { changed: false, created: 0, removed: 0 }
 
 	let changed = false
 	let created = 0
 	if (!fileNode) {
 		const scriptId = allBookmarks(root).find(bookmark => !bookmark.isFile
-			&& bookmarkPathKey(bookmark.path) === bookmarkPathKey(pathRel))?.ownerScriptId ?? createScriptId()
+			&& bookmarkPathKey(bookmark.path) === pathRelKey)?.ownerScriptId ?? createScriptId()
 		fileNode = new Bookmark({
 			id: `file_${scriptId}`,
 			path: pathRel,
@@ -234,9 +248,15 @@ export function synchronizeCodeMarkerBookmarks(
 
 	const extracted = extractCodeMarkers(root, fileNode)
 	if (extracted.structureChanged) changed = true
-	const ownedNodes = allBookmarks(root).filter(bookmark => !bookmark.isFile
-		&& bookmarkOwnerScriptId(bookmark) === fileNode?.scriptId)
-	const availableMarkerSlots = Math.max(0, MAX_BOOKMARK_NODES - ownedNodes.length)
+	let ownedNodeCount = 0
+	const countOwnedNodes = (container: BookmarkSet): void => {
+		for (const item of container.values) {
+			if (!item.isFile && bookmarkOwnerScriptId(item) === fileNode?.scriptId) ownedNodeCount++
+			if (item.subs.size > 0) countOwnedNodes(item.subs)
+		}
+	}
+	countOwnedNodes(root)
+	const availableMarkerSlots = Math.max(0, MAX_BOOKMARK_NODES - ownedNodeCount)
 	const usableOccurrences = occurrences.slice(0, availableMarkerSlots)
 	const capacityLimited = usableOccurrences.length < occurrences.length
 	const unused = new Set(extracted.bookmarks)
@@ -261,9 +281,14 @@ export function synchronizeCodeMarkerBookmarks(
 	const previousTopIds = extracted.bookmarks.filter(bookmark => !unused.has(bookmark)).map(bookmark => bookmark.id)
 	if (previousTopIds.length !== active.length || previousTopIds.some((id, index) => active[index]?.id !== id)) changed = true
 	fileNode.subs.values = [...active, ...manualTopLevel]
-	fileNode.createdAt = fileNode.subs.size > 0
-		? Math.min(...fileNode.subs.values.map(bookmark => bookmark.createdAt))
-		: fileNode.createdAt
+	if (fileNode.subs.size > 0) {
+		let minCreatedAt = fileNode.subs.values[0].createdAt
+		for (let index = 1; index < fileNode.subs.values.length; index++) {
+			const createdAt = fileNode.subs.values[index].createdAt
+			if (createdAt < minCreatedAt) minCreatedAt = createdAt
+		}
+		fileNode.createdAt = minCreatedAt
+	}
 	fileNode.refreshDisplayProps()
 
 	const removed = unused.size

@@ -2,6 +2,22 @@
 
 [简体中文](https://github.com/realSilasYang/CodeBookmark/blob/main/CHANGELOG.md) · [English](https://github.com/realSilasYang/CodeBookmark/blob/main/docs/CHANGELOG.en.md)
 
+## 🎉 Version 3.2.10 - 2026-12-05
+
+### 🚀 Improvements
+
+- **Marker scanning and loading performance:** Optimized automatic code marker pre-screening and syntax-aware scanning, parallelized bookmark index loading while skipping redundant full-file hashing when file metadata is unchanged, and trimmed unused workspace file-watcher traffic and transient allocations during active editing.
+- **Portable package efficiency:** Switched portable bookmark package validation to linear traversal without repeated deep cloning on nested trees, and skipped candidate-file hashing when importing packages that have no source digest.
+- **Development dependency security:** Updated transitive `cross-spawn` and `minimatch` dependencies in the build and packaging toolchain to patched versions, passing dependency security audits with zero known vulnerabilities.
+
+---
+
+### 🐛 Fixed
+
+- **File container state and custom style consistency:** Fixed pinned or custom-styled file nodes losing their container identity, resolving nested indent and level color glitches, lost cross-file pinned container associations on reload, downgraded pinned states after undo, and cleared custom styles reverting to older metadata.
+- **Invalid bookmark labels, editing races, and recent icons:** Fixed invalid bookmarks displaying `[object Object]` during in-file search, update-position rename, batch rename, and inline decorations; prevented same-line edits from dropping pinned or automatic-marker attributes, excluded protected nested markers from deletion counts, and fixed re-adding removed recent custom icons.
+- **Windows path consistency and persistence robustness:** Unified Windows drive-letter casing and workspace-scope normalization to prevent spurious external reloads during atomic saves and watcher updates; hardened bookmark metadata validation, fixed double-escaped backslashes in Markdown exports with pre-export queue flushing, and safely skipped restricted folders, test caches, and pre-canceled AI requests.
+
 ## 🎉 Version 3.2.9 - 2026-11-21
 
 ### ✨ Added

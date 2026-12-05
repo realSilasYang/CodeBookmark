@@ -73,11 +73,18 @@ async function main() {
   file.subs.add(root)
 
   const context = { subscriptions: { push() {} } }
-  registerExportCommand(context, { codeBookmarks: new BookmarkSet([file]) })
+  let readableFlushCount = 0
+  registerExportCommand(context, {
+    codeBookmarks: new BookmarkSet([file]),
+    flushPendingSaves: async () => { readableFlushCount++ },
+  })
   await commands.get('codebookmark.exportToMarkdown')()
 
+  assert.equal(readableFlushCount, 1)
   assert.equal(fs.existsSync(outputPath), true)
-  assert.match(fs.readFileSync(outputPath, 'utf8'), /共 2 个书签/)
+  const exportedMarkdown = fs.readFileSync(outputPath, 'utf8')
+  assert.match(exportedMarkdown, /共 2 个书签/)
+  assert.equal(exportedMarkdown.includes('\\\\\\\\'), false)
   assert.equal(
     informationMessages.at(-1),
     '书签导出完成，导出结果：共 2 个书签：一级 1 个、二级 1 个；文件：bookmarks.md。',

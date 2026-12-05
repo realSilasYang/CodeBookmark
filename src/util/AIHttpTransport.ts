@@ -178,6 +178,7 @@ export function postAIJson(request: AIHttpRequest): Promise<unknown> {
 				})
 				if (request.token.isCancellationRequested) {
 					clientRequest.destroy(new UserCancelledError("util.AIHttpTransport.theUserCancelledTheAiTask"))
+					return
 				}
 			}
 

@@ -12,7 +12,7 @@ export interface InlineBookmarkDecorationPort<Editor, Candidate, Decoration> {
 	candidateLine(candidate: Candidate): number
 	candidateLabel(candidate: Candidate): unknown
 	isInvalidCandidate(candidate: Candidate): boolean
-	createDecoration(editor: Editor, line: number, label: unknown): Decoration
+	createDecoration(editor: Editor, line: number, label: unknown): Decoration | undefined
 	setDecorations(editor: Editor, decorations: readonly Decoration[]): void
 }
 
@@ -46,7 +46,8 @@ export class InlineBookmarkDecorationCoordinator<Editor extends object, Candidat
 		for (const candidate of port.candidatesForEditor(editor)) {
 			const label = port.candidateLabel(candidate)
 			if (port.candidateLine(candidate) !== cursorLine || !label || port.isInvalidCandidate(candidate)) continue
-			decorations.push(port.createDecoration(editor, cursorLine, label))
+			const decoration = port.createDecoration(editor, cursorLine, label)
+			if (decoration !== undefined) decorations.push(decoration)
 			break
 		}
 

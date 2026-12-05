@@ -138,11 +138,78 @@ function recognizedProfile(
 	return mergeProfile(syntaxHintsFor(languageId, fileName), discovered)
 }
 
-function startsWithLineComment(lineText: string, index: number, token: CodeMarkerLineCommentToken): boolean {
-	const candidate = lineText.slice(index, index + token.value.length)
-	return token.caseInsensitive
-		? candidate.toLowerCase() === token.value.toLowerCase()
-		: candidate === token.value
+interface PreparedLineCommentToken extends CodeMarkerLineCommentToken {
+	readonly lowerValue: string
+}
+
+function isWhitespaceChar(lineText: string, index: number): boolean {
+	const code = lineText.charCodeAt(index)
+	if (code === 32 || code === 9 || code === 13 || code === 10 || code === 11 || code === 12) return true
+	if (code < 128) return false
+	return /\s/.test(lineText[index])
+}
+
+function findFirstNonWhitespace(lineText: string): number {
+	for (let index = 0; index < lineText.length; index++) {
+		if (!isWhitespaceChar(lineText, index)) return index
+	}
+	return -1
+}
+
+function startsWithLineComment(lineText: string, index: number, token: PreparedLineCommentToken): boolean {
+	const expected = token.value
+	if (index + expected.length > lineText.length) return false
+	if (!token.caseInsensitive) return lineText.startsWith(expected, index)
+	const lowerExpected = token.lowerValue
+	for (let offset = 0; offset < lowerExpected.length; offset++) {
+		let code = lineText.charCodeAt(index + offset)
+		if (code >= 0x41 && code <= 0x5a) code += 0x20
+		else if (code >= 128) {
+			if (lineText[index + offset].toLowerCase() !== lowerExpected[offset]) return false
+			continue
+		}
+		if (code !== lowerExpected.charCodeAt(offset)) return false
+	}
+	return true
+}
+
+function buildStarterCodeSet(
+	lineComments: readonly PreparedLineCommentToken[],
+	blockComments: ReadonlyArray<readonly [string, string]>,
+	multilineStrings: ReadonlyArray<readonly [string, string]> | undefined,
+	persistentQuotes: readonly string[] | undefined,
+): Set<number> {
+	const codes = new Set<number>()
+	for (const token of lineComments) {
+		if (!token.value) continue
+		if (token.caseInsensitive) {
+			codes.add(token.value[0].toLowerCase().charCodeAt(0))
+			codes.add(token.value[0].toUpperCase().charCodeAt(0))
+		} else {
+			codes.add(token.value.charCodeAt(0))
+		}
+	}
+	for (const [start] of blockComments) {
+		if (start) codes.add(start.charCodeAt(0))
+	}
+	if (multilineStrings) {
+		for (const [start] of multilineStrings) {
+			if (start) codes.add(start.charCodeAt(0))
+		}
+	}
+	if (persistentQuotes) {
+		for (const quote of persistentQuotes) {
+			if (quote) codes.add(quote.charCodeAt(0))
+		}
+	}
+	return codes
+}
+
+function lineContainsStarter(lineText: string, starterCodes: ReadonlySet<number>): boolean {
+	for (let index = 0; index < lineText.length; index++) {
+		if (starterCodes.has(lineText.charCodeAt(index))) return true
+	}
+	return false
 }
 
 export function supportsCodeMarkerSyntax(
@@ -237,6 +304,15 @@ export function scanCodeMarkers(
 		return { occurrences: [], truncated: false }
 	}
 
+	const lineComments: PreparedLineCommentToken[] = profile.lineComments.map(token => ({
+		...token,
+		lowerValue: token.caseInsensitive ? token.value.toLowerCase() : token.value,
+	}))
+	const blockComments = profile.blockComments
+	const multilineStrings = profile.multilineStrings
+	const persistentQuotes = profile.persistentQuotes
+	const starterCodes = buildStarterCodeSet(lineComments, blockComments, multilineStrings, persistentQuotes)
+
 	const occurrences: CodeMarkerOccurrence[] = []
 	let blockEnd: string | undefined
 	let multilineStringEnd: string | undefined
@@ -244,7 +320,10 @@ export function scanCodeMarkers(
 
 	for (let lineNumber = 0; lineNumber < lines.length; lineNumber++) {
 		const lineText = lines[lineNumber]
-		const firstNonWhitespace = lineText.search(/\S/)
+		if (!blockEnd && !multilineStringEnd && !persistentQuote && !lineContainsStarter(lineText, starterCodes)) {
+			continue
+		}
+		let firstNonWhitespace = -2
 		let index = 0
 		while (index < lineText.length) {
 			if (occurrences.length >= limit) return { occurrences, truncated: true }
@@ -280,7 +359,16 @@ export function scanCodeMarkers(
 				continue
 			}
 
-			const multilineStart = profile.multilineStrings?.find(([start]) => lineText.startsWith(start, index))
+			let multilineStart: readonly [string, string] | undefined
+			if (multilineStrings) {
+				for (let candidateIndex = 0; candidateIndex < multilineStrings.length; candidateIndex++) {
+					const candidate = multilineStrings[candidateIndex]
+					if (lineText.startsWith(candidate[0], index)) {
+						multilineStart = candidate
+						break
+					}
+				}
+			}
 			if (multilineStart) {
 				const endIndex = lineText.indexOf(multilineStart[1], index + multilineStart[0].length)
 				if (endIndex < 0) {
@@ -291,17 +379,37 @@ export function scanCodeMarkers(
 				continue
 			}
 
-			const blockStart = profile.blockComments.find(([start]) => lineText.startsWith(start, index))
+			let blockStart: readonly [string, string] | undefined
+			for (let candidateIndex = 0; candidateIndex < blockComments.length; candidateIndex++) {
+				const candidate = blockComments[candidateIndex]
+				if (lineText.startsWith(candidate[0], index)) {
+					blockStart = candidate
+					break
+				}
+			}
 			if (blockStart) {
 				index += blockStart[0].length
 				blockEnd = blockStart[1]
 				continue
 			}
 
-			const lineComment = profile.lineComments.find(token => startsWithLineComment(lineText, index, token)
-				&& (!token.startOnly || index === firstNonWhitespace)
-				&& (!token.requiresWhitespaceBefore || index === firstNonWhitespace || /\s/.test(lineText[index - 1]))
-				&& (!token.requiresWhitespaceAfter || index + token.value.length === lineText.length || /\s/.test(lineText[index + token.value.length])))
+			let lineComment: PreparedLineCommentToken | undefined
+			for (let candidateIndex = 0; candidateIndex < lineComments.length; candidateIndex++) {
+				const token = lineComments[candidateIndex]
+				if (!startsWithLineComment(lineText, index, token)) continue
+				if (token.startOnly || token.requiresWhitespaceBefore) {
+					if (firstNonWhitespace === -2) firstNonWhitespace = findFirstNonWhitespace(lineText)
+					if (token.startOnly && index !== firstNonWhitespace) continue
+					if (token.requiresWhitespaceBefore && index !== firstNonWhitespace && !isWhitespaceChar(lineText, index - 1)) continue
+				}
+				if (token.requiresWhitespaceAfter
+					&& index + token.value.length < lineText.length
+					&& !isWhitespaceChar(lineText, index + token.value.length)) {
+					continue
+				}
+				lineComment = token
+				break
+			}
 			if (lineComment) {
 				if (scanCommentSegment(lineText, index + lineComment.value.length, lineText.length, lineNumber, occurrences, limit)) {
 					return { occurrences, truncated: true }
@@ -310,8 +418,8 @@ export function scanCodeMarkers(
 			}
 
 			const char = lineText[index]
-			if (char === '"' || char === "'" || profile.persistentQuotes?.includes(char)) {
-				const persistent = profile.persistentQuotes?.includes(char) === true
+			const persistent = persistentQuotes !== undefined && persistentQuotes.includes(char)
+			if (char === '"' || char === "'" || persistent) {
 				index++
 				let escaped = false
 				let closed = false
@@ -321,7 +429,7 @@ export function scanCodeMarkers(
 						closed = true
 						break
 					}
-					escaped = !escaped && current === '\\'
+					escaped = !escaped && char === '\\'
 					if (current !== '\\') escaped = false
 				}
 				if (persistent && !closed) persistentQuote = char

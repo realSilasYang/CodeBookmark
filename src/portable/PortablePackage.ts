@@ -186,20 +186,21 @@ export function decodePortableManifest(value: unknown): PortableManifest {
 	}
 }
 
-function validatePortableBookmark(value: unknown, ids: Set<string>): void {
+const PORTABLE_PLACEHOLDER_PATH = process.platform === 'win32' ? 'C:\\portable\\source.txt' : '/portable/source.txt'
+
+function preparePortableBookmarkTreeForValidation(value: unknown, ids: Set<string>): Record<string, unknown> {
 	if (!isJsonRecord(value) || !isScriptId(value.id)) throw new Error('Portable bookmark identity is invalid')
 	if (ids.has(value.id)) throw new Error('Portable package contains duplicate bookmark identities')
 	ids.add(value.id)
 	if (Object.hasOwn(value, 'path')) throw new Error('Portable bookmarks must not contain machine paths')
-	if (Array.isArray(value.subs)) value.subs.forEach(child => validatePortableBookmark(child, ids))
-	const clone = structuredClone(value)
-	const addPath = (item: unknown): void => {
-		if (!isJsonRecord(item)) return
-		item.path = process.platform === 'win32' ? 'C:\\portable\\source.txt' : '/portable/source.txt'
-		if (Array.isArray(item.subs)) item.subs.forEach(addPath)
+	const subs = Array.isArray(value.subs)
+		? value.subs.map(child => preparePortableBookmarkTreeForValidation(child, ids))
+		: value.subs
+	return {
+		...value,
+		path: PORTABLE_PLACEHOLDER_PATH,
+		subs,
 	}
-	addPath(clone)
-	parseBookmarkJSON(clone)
 }
 
 export function decodePortableScript(value: unknown, expectedScriptId: string): PortableScript {
@@ -207,7 +208,11 @@ export function decodePortableScript(value: unknown, expectedScriptId: string): 
 	if (value.scriptId !== expectedScriptId || !isScriptId(value.scriptId)) throw new Error('Portable script identity is invalid')
 	if (!Array.isArray(value.bookmarks)) throw new Error('Portable script bookmarks are invalid')
 	const ids = new Set<string>()
-	for (const bookmark of value.bookmarks) validatePortableBookmark(bookmark, ids)
+	const parseState = { count: 0 }
+	for (const bookmark of value.bookmarks) {
+		const validationTree = preparePortableBookmarkTreeForValidation(bookmark, ids)
+		parseBookmarkJSON(validationTree, 0, parseState)
+	}
 	let fingerprint: PortableScript['fingerprint']
 	if (value.fingerprint !== undefined) {
 		if (!isJsonRecord(value.fingerprint)) {

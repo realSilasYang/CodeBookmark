@@ -2,7 +2,7 @@
  * 订阅文档保存、打开和语言变化事件，安排自动标记的增量同步与后台工作区扫描。
  * 生命周期集中持有定时器和 Disposable，扩展停用或规则重载时可以完整取消旧任务。
  */
-import { isSameOrDescendantAbsolutePath, normalizedAbsolutePath } from '../util/AbsolutePath'
+import { absolutePathKey, isSameOrDescendantAbsolutePath } from '../util/AbsolutePath'
 import {
 	defaultTimerScheduling,
 	KeyedTimerStore,
@@ -62,7 +62,7 @@ export class CodeMarkerSyncLifecycle<Uri, Disposable extends CodeMarkerSyncDispo
 		if (!port.isFileUri(uri) || port.isExcluded(uri)) return
 		const filePath = port.filePath(uri)
 		if (!deleted && port.profilesInitialized() && !port.supportsFile(filePath)) return
-		const key = normalizedAbsolutePath(filePath)
+		const key = absolutePathKey(filePath)
 		const viewGeneration = port.currentViewGeneration()
 		this.fileTimers.replace(key, () => {
 			void (async () => {

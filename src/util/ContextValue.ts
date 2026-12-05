@@ -16,6 +16,13 @@ export enum ContextBookmark {
 	CodeMarkerPinnedCustom = 'bookmarkCodeMarkerPinnedCustom',
 }
 
+const FILE_CONTEXTS = new Set<ContextBookmark>([
+	ContextBookmark.File,
+	ContextBookmark.FileCustom,
+	ContextBookmark.FilePinned,
+	ContextBookmark.FilePinnedCustom,
+])
+
 const BOOKMARK_ITEM_CONTEXTS = new Set<ContextBookmark>([
 	ContextBookmark.Bookmark,
 	ContextBookmark.BookmarkPinned,
@@ -24,6 +31,10 @@ const BOOKMARK_ITEM_CONTEXTS = new Set<ContextBookmark>([
 	ContextBookmark.CodeMarkerPinnedDefault,
 	ContextBookmark.CodeMarkerPinnedCustom,
 ])
+
+export function isFileContext(value: string | undefined): boolean {
+	return FILE_CONTEXTS.has(value as ContextBookmark)
+}
 
 export function isBookmarkItemContext(value: string | undefined): boolean {
 	return BOOKMARK_ITEM_CONTEXTS.has(value as ContextBookmark)

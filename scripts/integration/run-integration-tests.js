@@ -25,8 +25,14 @@ const knownExternalDiagnosticPatterns = [
   /^SettingsEditor2: Settings not included in settingsLayout\.ts:.*\r?\n?/gmu,
   /^(?:\[main [^\]]+\] \[AgentHost:stderr\] )?\(node:\d+\) \[DEP0169\] DeprecationWarning: `url\.parse\(\)`[^\r\n]*(?:\r?\n\(Use `Code --trace-deprecation \.\.\.` to show where the warning was created\))?\r?\n?/gmu,
   /^Unknown channel: agentHostClient[A-Za-z0-9]+\r?\n?/gmu,
+  /^Via 'product\.json#extensionEnabledApiProposals' extension '(?:ms-vscode\.remote-repositories|github\.vscode-pull-request-github|github\.remotehub)' wants API proposal '[A-Za-z0-9]+' but that proposal DOES NOT EXIST\. Likely, the proposal has been finalized \(check 'vscode\.d\.ts'\) or was abandoned\.\r?\n?/gmu,
+  /^\[AgentHostCustomizationMarketplace\] Unable to load session-bound SDK installation receipts \{ name: 'Error' \}\r?\n?/gmu,
+  /^\[main [^\]]+\] AgentHostStarter: cannot create window connection: Agent Host process manager is shutting down\.\r?\n?/gmu,
+  /^Creation of workbench contribution 'workbench\.contrib\.chat\.[A-Za-z0-9.]+' took \d+ms\.\r?\n?/gmu,
+  /^\[CloudSandboxApi\] No 'github' session with scopes \[[A-Za-z0-9:, _-]+\]\r?\n?/gmu,
   /^\[\d+:\d+\/\d+\.\d+:ERROR:gpu[\\/]ipc[\\/]client[\\/]command_buffer_proxy_impl\.cc:\d+\] GPU state invalid after WaitForGetOffsetInRange\.\r?\n?/gmu,
-  /^Failed to create default profile extensions manifest in extensions installation folder\. file:\/\/\/[^\r\n]+\/extensions [^\r\n]*extensions\.json[^\r\n]*(?:already exists|已存在)\r?\n?/gmu,
+  /^Failed to create default profile extensions manifest in extensions installation folder\. file:\/\/\/[^\r\n]+\/extensions [^\r\n]*extensions\.json[^\r\n]*(?:already exists|已存在)[^\r\n]*\r?\n?/gmu,
+  /^\[node\.js fs\] readdir with filetypes failed with error:\s+Error: EPERM: operation not permitted, scandir '[^\r\n]*[\\/]\.vscode-test[\\/][^\r\n]*'(?:\r?\n\t+at [^\r\n]*(?:node:internal|extensionHostProcess\.js|TypeScriptTeam\.jsts-chat-features[\\/]dist[\\/]extension\.js)[^\r\n]*)+\r?\n?/gmu,
 ]
 
 function outputSink(chunks) {
@@ -77,9 +83,11 @@ function isKnownExternalProjectLogDiagnostic(entry, normalizedRoot) {
     && normalizedEntry.includes('/resources/app/extensions/json-language-features/')
   const builtInExtensionNavigatorMigration = /\[error\]\s+pendingmigrationerror: navigator is now a global in nodejs\b/iu.test(entry)
     && normalizedEntry.includes('/resources/app/extensions/')
+  const builtInJsTsChatEperm = /\[warning\]\s+\[node\.js fs\] readdir with filetypes failed with error:\s+error: eperm: operation not permitted, scandir\b/iu.test(entry)
+    && normalizedEntry.includes('/resources/app/extensions/typescriptteam.jsts-chat-features/dist/extension.js')
   const existingMainProcessMutex = /\[error\]\s+error: error mutex already exists\b/iu.test(entry)
     && normalizedEntry.includes('/resources/app/out/main.js')
-  return canceledProxyResolution || builtInJsonNavigatorMigration || builtInExtensionNavigatorMigration || existingMainProcessMutex
+  return canceledProxyResolution || builtInJsonNavigatorMigration || builtInExtensionNavigatorMigration || builtInJsTsChatEperm || existingMainProcessMutex
 }
 
 function findProjectDiagnosticsInLog(logContent, root, logFile = '<log>') {

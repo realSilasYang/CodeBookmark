@@ -2,7 +2,7 @@
  * 把当前 BookmarkSet 投影为树视图根节点与子节点，并按活动排序模式生成稳定顺序。
  * 投影过程不访问磁盘；展开状态和 TreeItem 外观由相邻的视图组件处理。
  */
-import { bookmarkPathKey } from '../util/BookmarkPath'
+import { bookmarkPathKey, sameStandaloneBookmarkPath } from '../util/BookmarkPath'
 
 export interface BookmarkTreeDataProjectionPort<Item, ResourceUri> {
 	rootItems(): readonly Item[]
@@ -72,6 +72,7 @@ export class BookmarkTreeDataProjection<Item extends object, ResourceUri> {
 		if (!currentScopeFilePath) return [...(fileNodes[0] ? port.childrenOf(fileNodes[0]) : [])]
 		const currentPathKey = bookmarkPathKey(port.relativeBookmarkPath(currentScopeFilePath))
 		const currentFile = fileNodes.find(item => bookmarkPathKey(port.itemPath(item)) === currentPathKey)
+			?? fileNodes.find(item => sameStandaloneBookmarkPath(port.itemPath(item), currentPathKey))
 		return currentFile ? [...port.childrenOf(currentFile)] : []
 	}
 

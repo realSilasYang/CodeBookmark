@@ -8,8 +8,8 @@ import { localize } from '../i18n/Localization'
 import { isScriptId } from '../util/ScriptIdentity'
 import { isJsonRecord } from '../util/JsonRecord'
 import {
+	absolutePathKey,
 	isSameOrDescendantAbsolutePath,
-	normalizedAbsolutePath,
 } from '../util/AbsolutePath'
 import { atomicCopyFile, atomicWriteFile } from '../util/AtomicFile'
 import { mergeSerializedBookmarks } from '../models/SerializedBookmarkTree'
@@ -232,7 +232,7 @@ async function readJournal(targetRoot: string): Promise<StorageRootTransferJourn
 export async function transferStorageRoot(sourceRoot: string, targetRoot: string): Promise<StorageRootTransferResult> {
 	const source = path.resolve(sourceRoot)
 	const target = path.resolve(targetRoot)
-	if (normalizedAbsolutePath(source) === normalizedAbsolutePath(target)) {
+	if (absolutePathKey(source) === absolutePathKey(target)) {
 		return { copiedFiles: 0, mergedFiles: 0, conflictFiles: 0 }
 	}
 	if (isSameOrDescendantAbsolutePath(source, target) || isSameOrDescendantAbsolutePath(target, source)) {
@@ -251,8 +251,8 @@ export async function transferStorageRoot(sourceRoot: string, targetRoot: string
 	const previousJournal = await readJournal(target)
 	const sourceFiles = await listFiles(source)
 	const samePreviousTransfer = previousJournal !== undefined
-		&& normalizedAbsolutePath(previousJournal.source) === normalizedAbsolutePath(source)
-		&& normalizedAbsolutePath(previousJournal.target) === normalizedAbsolutePath(target)
+		&& absolutePathKey(previousJournal.source) === absolutePathKey(source)
+		&& absolutePathKey(previousJournal.target) === absolutePathKey(target)
 	if (samePreviousTransfer && previousJournal.status === 'complete' && sourceFiles.length === 0) {
 		return {
 			copiedFiles: previousJournal.copiedFiles,

@@ -17,11 +17,13 @@ async function main() {
   try {
     fs.mkdirSync(path.join(folder, 'nested'))
     fs.mkdirSync(path.join(folder, 'node_modules'))
+    fs.mkdirSync(path.join(folder, '.vscode-test'))
     fs.writeFileSync(path.join(folder, 'b.ts'), '')
     fs.writeFileSync(path.join(folder, 'a.py'), '')
     fs.writeFileSync(path.join(folder, 'notes.txt'), '')
     fs.writeFileSync(path.join(folder, 'nested', 'c.js'), '')
     fs.writeFileSync(path.join(folder, 'node_modules', 'ignored.ts'), '')
+    fs.writeFileSync(path.join(folder, '.vscode-test', 'host.js'), '')
 
     const files = await listAISourceFilesInFolder(folder)
     assert.deepEqual(files.map(file => path.relative(folder, file)), [

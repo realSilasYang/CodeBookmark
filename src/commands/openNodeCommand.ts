@@ -9,11 +9,11 @@ import { Bookmark } from '../models/Bookmark'
 import { fileUtils } from '../util/FileUtils'
 import { logger } from '../util/Logger'
 import { localize } from '../i18n/Localization'
-import { normalizedAbsolutePath } from '../util/AbsolutePath'
+import { absolutePathKey } from '../util/AbsolutePath'
 
 function sameDocumentUri(left: vscode.Uri | undefined, right: vscode.Uri): boolean {
 	if (!left || left.scheme !== right.scheme) return false
-	if (left.scheme === 'file') return normalizedAbsolutePath(left.fsPath) === normalizedAbsolutePath(right.fsPath)
+	if (left.scheme === 'file') return absolutePathKey(left.fsPath) === absolutePathKey(right.fsPath)
 	return left.toString() === right.toString()
 }
 

@@ -620,6 +620,8 @@ export class IconPickerWebview {
                     
                     window.selectIcon = selectIcon;
                     
+                    const iconById = new Map(iconData.map(icon => [icon.id, icon]));
+
                     window.addRecent = function(event, iconId) {
                         event.stopPropagation();
                         vscode.postMessage({ command: 'addRecentIcon', iconName: iconId });
@@ -634,31 +636,47 @@ export class IconPickerWebview {
                         }
                         
                         const recentGrid = document.querySelector('#panel-recent .grid');
-                        const emptyState = document.querySelector('#panel-recent .empty-recent');
-                        if (emptyState) emptyState.style.display = 'none';
+                        const emptyRecent = document.querySelector('#panel-recent .empty-recent');
+                        if (emptyRecent) emptyRecent.remove();
                         
                         if (recentGrid) {
-                            if (!document.getElementById('card-recent-' + iconId)) {
+                            const restoreDefaultCard = recentGrid.querySelector('.restore-default');
+                            const existingCard = document.getElementById('card-recent-' + iconId)?.closest('.icon-item-container');
+                            if (existingCard) {
+                                if (restoreDefaultCard) restoreDefaultCard.insertAdjacentElement('afterend', existingCard);
+                                else recentGrid.prepend(existingCard);
+                            } else {
+                                const icon = iconById.get(iconId);
+                                const displayName = (icon ? icon.name : iconId.split('.')[0]).replace(/_/g, ' ');
+                                const keywords = icon && icon.keywords ? icon.keywords.join(', ') : '';
                                 const cardHtml = \`
                                     <div class="icon-item-container" data-id="\${iconId}">
                                         <div class="icon-card" id="card-recent-\${iconId}">
                                             <div class="remove-btn" data-action="remove-recent" data-icon-id="\${iconId}" title="\${text.remove}" aria-label="\${text.remove}">❌</div>
-                                            <div class="icon-content" data-icon-id="\${iconId}">
-                                                <img class="icon-img" src="${baseUriStr}/\${iconId}" loading="lazy">
+                                            <div class="icon-content" data-icon-id="\${iconId}" data-keywords="\${keywords}">
+                                                <img class="icon-img" src="${baseUriStr}/\${iconId}" alt="\${displayName}" loading="lazy">
                                             </div>
                                         </div>
-                                        <span class="icon-name">\${iconId.split('.')[0].replace(/_/g, ' ')}</span>
+                                        <span class="icon-name">\${displayName}</span>
                                     </div>
                                 \`;
-                                recentGrid.insertAdjacentHTML('afterbegin', cardHtml);
+                                if (restoreDefaultCard) restoreDefaultCard.insertAdjacentHTML('afterend', cardHtml);
+                                else recentGrid.insertAdjacentHTML('afterbegin', cardHtml);
                             }
                         }
                     };
                     
                     window.removeRecent = function(event, iconId) {
                         event.stopPropagation();
+                        const recentGrid = document.querySelector('#panel-recent .grid');
                         const card = document.getElementById('card-recent-' + iconId)?.closest('.icon-item-container');
-                        if (card) card.style.display = 'none';
+                        if (card) card.remove();
+                        if (recentGrid && recentGrid.children.length === 0) {
+                            const emptyDiv = document.createElement('div');
+                            emptyDiv.className = 'empty-recent';
+                            emptyDiv.textContent = text.emptyRecent;
+                            recentGrid.appendChild(emptyDiv);
+                        }
                         vscode.postMessage({ command: 'removeRecentIcon', iconName: iconId });
                     };
 

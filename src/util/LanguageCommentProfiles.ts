@@ -314,12 +314,12 @@ export class LanguageCommentProfileRegistry {
 		await this.initialize()
 	}
 
-	private async readProfile(uri: vscode.Uri, languageId: string): Promise<CodeMarkerSyntaxProfile | undefined> {
+	private async readParsedConfig(uri: vscode.Uri): Promise<unknown> {
 		const stat = await vscode.workspace.fs.stat(uri)
 		if (stat.size > MAX_LANGUAGE_CONFIG_BYTES) return undefined
 		const content = await vscode.workspace.fs.readFile(uri)
 		if (content.byteLength > MAX_LANGUAGE_CONFIG_BYTES) return undefined
-		return syntaxProfile(parseLanguageConfigurationJson(Buffer.from(content).toString('utf8')), languageId)
+		return parseLanguageConfigurationJson(Buffer.from(content).toString('utf8'))
 	}
 
 	private async load(): Promise<void> {
@@ -345,7 +345,7 @@ export class LanguageCommentProfileRegistry {
 			}
 		}
 
-		const profileCache = new Map<string, Promise<CodeMarkerSyntaxProfile | undefined>>()
+		const configCache = new Map<string, Promise<unknown>>()
 		let failedConfigurations = 0
 		let failedPatterns = 0
 		let cursor = 0
@@ -358,15 +358,17 @@ export class LanguageCommentProfileRegistry {
 				const configUri = safeConfigurationUri(extensionUri, language.configuration)
 				if (!configUri) continue
 				const cacheKey = configUri.toString()
-				let profilePromise = profileCache.get(cacheKey)
-				if (!profilePromise) {
-					profilePromise = this.readProfile(configUri, languageId).catch(() => {
+				let configPromise = configCache.get(cacheKey)
+				if (!configPromise) {
+					configPromise = this.readParsedConfig(configUri).catch(() => {
 						failedConfigurations++
 						return undefined
 					})
-					profileCache.set(cacheKey, profilePromise)
+					configCache.set(cacheKey, configPromise)
 				}
-				const profile = await profilePromise
+				const parsed = await configPromise
+				if (parsed === undefined) continue
+				const profile = syntaxProfile(parsed, languageId)
 				if (!profile) continue
 				next.profilesByLanguage.set(languageId, mergeProfiles(next.profilesByLanguage.get(languageId), profile))
 			}

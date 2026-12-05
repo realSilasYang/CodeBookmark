@@ -5,8 +5,11 @@
 import * as fs from 'fs'
 import * as path from 'path'
 
+let temporarySequence = 0
+
 export function temporarySiblingPath(target: string): string {
-	return `${target}.${process.pid}.${Date.now()}.tmp`
+	temporarySequence = (temporarySequence + 1) % 1_000_000
+	return `${target}.${process.pid}.${Date.now()}.${temporarySequence}.tmp`
 }
 
 async function removeTemporaryFile(temporaryPath: string): Promise<void> {
@@ -17,7 +20,7 @@ async function removeTemporaryFile(temporaryPath: string): Promise<void> {
 	}
 }
 
-async function promoteTemporaryFile(temporaryPath: string, target: string): Promise<void> {
+export async function promoteTemporaryFile(temporaryPath: string, target: string): Promise<void> {
 	let directRenameError: unknown
 	try {
 		await fs.promises.rename(temporaryPath, target)

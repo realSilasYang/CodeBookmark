@@ -83,17 +83,18 @@ export class BookmarkSet {
 		}
 	}
 
-	public deleteBookmark(id: string) {
+	public deleteBookmark(id: string): boolean {
 		for (let i = 0; i < this.values.length; i++) {
 			if (this.values[i].id === id) {
 				this.delete(i)
-				return
+				return true
 			}
-			if (this.values[i].subs.size > 0) {
-				this.values[i].subs.deleteBookmark(id)
+			if (this.values[i].subs.size > 0 && this.values[i].subs.deleteBookmark(id)) {
 				this.values[i].refreshDisplayProps()
+				return true
 			}
 		}
+		return false
 	}
 
 	public findBookmark(bookmark: Bookmark): Bookmark | undefined {
@@ -203,9 +204,11 @@ export class BookmarkSet {
 
 	renamePath(oldPath: string, newPath: string) {
 		for (const vi of this.values) {
+			let updated = false
 			if (isSameOrDescendantBookmarkPath(vi.path, oldPath)) {
 				const fsPath = renamedBookmarkPath(vi.path, oldPath, newPath)
 				vi.path = fsPath
+				updated = true
 				if (vi.isFile) {
 					if (!vi.fileLabelCustomized) vi.label = path.basename(fsPath)
 					vi.resourceUri = undefined
@@ -214,39 +217,66 @@ export class BookmarkSet {
 			if (vi.subs.size > 0) {
 				vi.subs.renamePath(oldPath, newPath)
 			}
+			if (updated) vi.refreshDisplayProps?.()
 		}
 	}
 
 	mergeFileNodesAtPath(targetPath: string, preferredScriptId?: string): Bookmark | undefined {
-		const matching = this.values.filter(bookmark => bookmark.isFile && bookmarkPathKey(bookmark.path) === bookmarkPathKey(targetPath))
+		const targetKey = bookmarkPathKey(targetPath)
+		const matching = this.values.filter(bookmark => bookmark.isFile && bookmarkPathKey(bookmark.path) === targetKey)
 		if (matching.length === 0) return undefined
 		const primary = matching.find(bookmark => bookmark.scriptId === preferredScriptId) ?? matching[0]
-		const existingIds = new Map(primary.subs.values.map(bookmark => [bookmark.id, bookmark]))
+		const existingIds = new Map<string, Bookmark>()
+		const registerIds = (bookmark: Bookmark): void => {
+			existingIds.set(bookmark.id, bookmark)
+			for (const child of bookmark.subs) registerIds(child)
+		}
+		for (const bookmark of primary.subs.values) registerIds(bookmark)
 		const rewriteIds = (bookmark: Bookmark): void => {
-			bookmark.id = createBookmarkId()
+			do {
+				bookmark.id = createBookmarkId()
+			} while (existingIds.has(bookmark.id))
 			for (const child of bookmark.subs) rewriteIds(child)
+		}
+		const refreshSubtree = (bookmark: Bookmark): void => {
+			bookmark.refreshDisplayProps?.()
+			for (const child of bookmark.subs) refreshSubtree(child)
 		}
 		for (const duplicate of matching) {
 			if (duplicate === primary) continue
 			for (const bookmark of duplicate.subs.values) {
 				const existing = existingIds.get(bookmark.id)
 				if (existing && JSON.stringify(existing.toJSON()) === JSON.stringify(bookmark.toJSON())) continue
-				if (existing) rewriteIds(bookmark)
+				const hasCollision = (node: Bookmark): boolean => existingIds.has(node.id)
+					|| node.subs.values.some(hasCollision)
+				if (hasCollision(bookmark)) rewriteIds(bookmark)
 				bookmark.parent = primary
 				primary.subs.add(bookmark)
-				existingIds.set(bookmark.id, bookmark)
+				registerIds(bookmark)
+				refreshSubtree(bookmark)
 			}
 			const duplicateIndex = this.indexOf(duplicate)
 			if (duplicateIndex >= 0) this.delete(duplicateIndex)
 		}
-		primary.createdAt = Math.min(primary.createdAt, ...primary.subs.values.map(bookmark => bookmark.createdAt))
+		let minCreatedAt = primary.createdAt
+		for (const bookmark of primary.subs.values) {
+			if (bookmark.createdAt < minCreatedAt) minCreatedAt = bookmark.createdAt
+		}
+		primary.createdAt = minCreatedAt
+		primary.refreshDisplayProps?.()
 		return primary
 	}
 
 	mergeDuplicateFileNodes(preferredScriptIds: Set<string> = new Set()): void {
-		const paths = new Set(this.values.filter(bookmark => bookmark.isFile).map(bookmark => bookmarkPathKey(bookmark.path)))
-		for (const pathKey of paths) {
-			const matching = this.values.filter(bookmark => bookmark.isFile && bookmarkPathKey(bookmark.path) === pathKey)
+		const byPathKey = new Map<string, Bookmark[]>()
+		for (const bookmark of this.values) {
+			if (!bookmark.isFile) continue
+			const key = bookmarkPathKey(bookmark.path)
+			const group = byPathKey.get(key)
+			if (group) group.push(bookmark)
+			else byPathKey.set(key, [bookmark])
+		}
+		for (const matching of byPathKey.values()) {
 			if (matching.length < 2) continue
 			const preferred = matching.find(bookmark => bookmark.scriptId && preferredScriptIds.has(bookmark.scriptId))
 			this.mergeFileNodesAtPath(matching[0].path, preferred?.scriptId)

@@ -71,16 +71,28 @@ function nodeReference(value: unknown): WorkspaceNodeReference | undefined {
 }
 
 function assertAcyclic(entries: readonly WorkspaceLayoutEntry[]): void {
-	const parents = new Map(entries.map(entry => [
-		workspaceNodeReferenceKey(entry.node),
-		entry.parent ? workspaceNodeReferenceKey(entry.parent) : undefined,
-	]))
+	const parents = new Map<string, string | undefined>()
+	for (const entry of entries) {
+		parents.set(
+			workspaceNodeReferenceKey(entry.node),
+			entry.parent ? workspaceNodeReferenceKey(entry.parent) : undefined,
+		)
+	}
+	// 使用三色标记在线性时间内完成环检测：1 表示当前祖先链正在访问，2 表示已确认无环。
+	const states = new Map<string, 1 | 2>()
 	for (const start of parents.keys()) {
-		const visited = new Set<string>()
+		if (states.get(start) === 2) continue
 		let current: string | undefined = start
 		while (current !== undefined) {
-			if (visited.has(current)) throw new Error('Workspace layout contains a cycle')
-			visited.add(current)
+			const state = states.get(current)
+			if (state === 1) throw new Error('Workspace layout contains a cycle')
+			if (state === 2) break
+			states.set(current, 1)
+			current = parents.get(current)
+		}
+		current = start
+		while (current !== undefined && states.get(current) === 1) {
+			states.set(current, 2)
 			current = parents.get(current)
 		}
 	}

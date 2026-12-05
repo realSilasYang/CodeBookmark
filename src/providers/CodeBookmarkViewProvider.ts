@@ -9,7 +9,7 @@ import { fileUtils } from '../util/FileUtils'
 import { logger } from '../util/Logger'
 import { IconPickerWebview } from '../util/quick_pick_icon/IconPickerWebview'
 import { fileChangeFingerprints } from '../util/FileChangeFingerprint'
-import { Bookmark } from '../models/Bookmark'
+import { Bookmark, bookmarkLabelText } from '../models/Bookmark'
 import { BookmarkSet } from '../models/BookmarkSet'
 import { insertGeneratedAIBookmark } from './AIBookmarkBuilder'
 import { allBookmarks, captureWorkspaceLayout } from '../models/BookmarkOwnership'
@@ -24,7 +24,7 @@ import { ExtensionConfig } from '../config/ExtensionConfig'
 import { undoManager, type CapturedUndoState } from './UndoManager'
 import { storageRootState } from '../util/StorageRootState'
 import { transferStorageRoot } from '../repository/StorageRootTransfer'
-import { bookmarkPathKey } from '../util/BookmarkPath'
+import { bookmarkPathKey, findBookmarkPathValue } from '../util/BookmarkPath'
 import { performanceMonitor } from '../util/PerformanceMonitor'
 import type { UndoAction } from '../util/UndoActions'
 import type { ViewTransitionState } from '../util/ViewTransition'
@@ -32,7 +32,7 @@ import { publishViewTransition } from './ViewTransitionPublisher'
 import { runViewLoadPipeline } from './ViewLoadPipeline'
 import { runBackgroundEnhancements } from './BackgroundEnhancementRunner'
 import { SerialTaskQueue } from '../util/SerialTaskQueue'
-import { normalizedAbsolutePath } from '../util/AbsolutePath'
+import { absolutePathKey, normalizedAbsolutePath, sameStorageScope } from '../util/AbsolutePath'
 import { ViewLoadSession } from './ViewLoadSession'
 import { finalizeViewLoad } from './ViewLoadFinalizer'
 import { ensureStorageRootActive } from './StorageRootActivator'
@@ -230,7 +230,7 @@ export class CodeBookmarksViewProvider implements vscode.TreeDataProvider<Bookma
 		activeEditorMatches: editor => {
 			const activeUri = vscode.window.activeTextEditor?.document.uri
 			return activeUri?.scheme === 'file'
-				&& normalizedAbsolutePath(activeUri.fsPath) === normalizedAbsolutePath(editor.document.uri.fsPath)
+				&& absolutePathKey(activeUri.fsPath) === absolutePathKey(editor.document.uri.fsPath)
 		},
 		treeViewAvailable: () => this.treeView !== undefined,
 		currentBookmarkState: () => this.codeBookmarks,
@@ -268,7 +268,7 @@ export class CodeBookmarksViewProvider implements vscode.TreeDataProvider<Bookma
 			};
 			buildIndex(this.codeBookmarks);
 		}
-		return this._pathIndex.get(bookmarkPathKey(pathStr)) || [];
+		return findBookmarkPathValue(this._pathIndex, pathStr) || []
 	}
 
 	private context: vscode.ExtensionContext
@@ -281,28 +281,24 @@ export class CodeBookmarksViewProvider implements vscode.TreeDataProvider<Bookma
 		Bookmark,
 		vscode.DecorationOptions
 	> = {
-		isEligible: editor =>
-			editor.document.uri.scheme === 'file' && this.uriMatchesCurrentScope(editor.document.uri),
+		isEligible: editor => editor.document.uri.scheme === 'file' && this.uriMatchesCurrentScope(editor.document.uri),
 		labelsEnabled: () => ExtensionConfig.inlineLabel,
 		documentKey: editor => editor.document.uri.toString(),
 		documentVersion: editor => editor.document.version,
 		cursorLine: editor => editor.selection.active.line,
-		candidatesForEditor: editor =>
-			this.getBookmarksByPath(fileUtils.absoluteToRelative(editor.document.uri.fsPath)),
+		candidatesForEditor: editor => this.getBookmarksByPath(fileUtils.absoluteToRelative(editor.document.uri.fsPath)),
 		candidateLine: bookmark => bookmark.start.line,
-		candidateLabel: bookmark => bookmark.label,
+		candidateLabel: bookmark => bookmarkLabelText(bookmark.label),
 		isInvalidCandidate: bookmark => bookmark.contextValue === ContextBookmark.BookmarkInvalid,
 		createDecoration: (editor, line, label) => {
+			if (line < 0 || line >= editor.document.lineCount) return undefined
 			const lineEnd = editor.document.lineAt(line).range.end
 			return {
 				range: new vscode.Range(lineEnd.line, lineEnd.character, lineEnd.line, lineEnd.character),
-				renderOptions: {
-					after: { contentText: `  • ${label}` },
-				},
+				renderOptions: { after: { contentText: `  • ${label}` } },
 			}
 		},
-		setDecorations: (editor, decorations) =>
-			editor.setDecorations(this._inlineLabelDecorationType, decorations),
+		setDecorations: (editor, decorations) => editor.setDecorations(this._inlineLabelDecorationType, decorations),
 	}
 	private readonly aiWorkflowController = new AIWorkflowController({
 		bookmarkRoots: () => this.codeBookmarks.values,
@@ -347,7 +343,7 @@ export class CodeBookmarksViewProvider implements vscode.TreeDataProvider<Bookma
 		if (folders.length === 0) return undefined
 		if (this.currentStorageScope?.startsWith('workspace:')) {
 			const currentFolder = folders.find(folder =>
-				`workspace:${normalizedAbsolutePath(folder.uri.fsPath)}` === this.currentStorageScope)
+				sameStorageScope(`workspace:${normalizedAbsolutePath(folder.uri.fsPath)}`, this.currentStorageScope))
 			if (currentFolder) return currentFolder.uri.fsPath
 		}
 		return folders[0].uri.fsPath
@@ -690,7 +686,7 @@ export class CodeBookmarksViewProvider implements vscode.TreeDataProvider<Bookma
 			collectExternalChanges: directory => fileChangeFingerprints.collectExternalChanges(directory),
 			hasExternalChange: (directory, filename) =>
 				fileChangeFingerprints.hasExternalChange(directory, filename),
-			sameDirectory: (left, right) => normalizedAbsolutePath(left) === normalizedAbsolutePath(right),
+			sameDirectory: (left, right) => absolutePathKey(left) === absolutePathKey(right),
 			reloadExternalBookmarkFiles: fileNames => this.reloadExternalBookmarkFiles(fileNames),
 			reloadWorkspaceLayout: async () => {
 				if (this.currentStorageScope) await this.refresh(undefined, this.currentStorageScope, true)
@@ -744,7 +740,7 @@ export class CodeBookmarksViewProvider implements vscode.TreeDataProvider<Bookma
 		await runBackgroundEnhancements(languageProfilesReady, scope, viewGeneration, startedAt, {
 			isCurrent: (candidateScope, candidateGeneration) => !this.disposed
 				&& candidateScope !== undefined
-				&& this.currentStorageScope === candidateScope
+				&& sameStorageScope(this.currentStorageScope, candidateScope)
 				&& this.viewLoadGeneration === candidateGeneration,
 			setupCodeMarkerFileWatchers: () => this.setupCodeMarkerFileWatchers(),
 			synchronizeOpenCodeMarkerDocuments: () => this.synchronizeOpenCodeMarkerDocuments(),
@@ -858,7 +854,7 @@ export class CodeBookmarksViewProvider implements vscode.TreeDataProvider<Bookma
 			configuredRoot: () => ExtensionConfig.resolveStoragePath(),
 			activeRoot: () => storageRootState.root,
 			rootExists: root => fs.existsSync(root),
-			sameRoot: (left, right) => normalizedAbsolutePath(left) === normalizedAbsolutePath(right),
+			sameRoot: (left, right) => absolutePathKey(left) === absolutePathKey(right),
 			transferRoot: async (source, target) => { await transferStorageRoot(source, target) },
 			activateRoot: root => storageRootState.activate(root),
 			rememberRoot: async root => { await this.context.globalState.update(LAST_STORAGE_ROOT_KEY, root) },
@@ -1045,6 +1041,7 @@ export class CodeBookmarksViewProvider implements vscode.TreeDataProvider<Bookma
 			saveBookmarks: filePaths => this.saveBookmarksToFile(filePaths),
 			refreshDecoration: () => this.refreshDecoration(),
 			expandPinnedContainer: bookmark => { void this.expandFolderTreeView(bookmark) },
+			commitTopology: () => this.commitWorkspaceTopology(),
 		}
 	}
 
@@ -1322,7 +1319,7 @@ export class CodeBookmarksViewProvider implements vscode.TreeDataProvider<Bookma
 
 	private async ensurePortableImportScope(uri: vscode.Uri): Promise<void> {
 		const scope = this.storageScopeForUri(uri)
-		if (scope === this.currentStorageScope) return
+		if (sameStorageScope(scope, this.currentStorageScope)) return
 		await this.initViewEditor(uri.fsPath, false, this.beginViewLoad(), scope)
 	}
 
@@ -1331,7 +1328,7 @@ export class CodeBookmarksViewProvider implements vscode.TreeDataProvider<Bookma
 			activeRoot: () => storageRootState.root,
 			ensureConfigured: () => ExtensionConfig.ensureGlobalStoragePathConfigured(),
 			configuredRoot: () => ExtensionConfig.resolveStoragePath(),
-			sameRoot: (left, right) => normalizedAbsolutePath(left) === normalizedAbsolutePath(right),
+			sameRoot: (left, right) => absolutePathKey(left) === absolutePathKey(right),
 			activateRoot: root => storageRootState.activate(root),
 			rememberRoot: async root => { await this.context.globalState.update(LAST_STORAGE_ROOT_KEY, root) },
 			reloadActiveTab: forceReloadDisk => this.reloadActiveTab(forceReloadDisk),
@@ -1400,7 +1397,7 @@ export class CodeBookmarksViewProvider implements vscode.TreeDataProvider<Bookma
 		const storageScope = expectedScope ?? (scopeFilePath
 			? this.storageScopeForUri(vscode.Uri.file(scopeFilePath))
 			: this.storageScope(activeEditor))
-		if (!scopeFilePath && storageScope === this.currentStorageScope) scopeFilePath = this.currentScopeFilePath
+		if (!scopeFilePath && sameStorageScope(storageScope, this.currentStorageScope)) scopeFilePath = this.currentScopeFilePath
 		if (!scopeFilePath && storageScope.startsWith('workspace:')) scopeFilePath = fileUtils.workspaceRoot() || undefined
 		return { storageScope, scopeFilePath }
 	}
@@ -1448,7 +1445,7 @@ export class CodeBookmarksViewProvider implements vscode.TreeDataProvider<Bookma
 
 	private persistPreparedWorkspaceMetadata(prepared: PreparedBookmarkView, generation: number): Promise<void> {
 		return this.workspaceMetadataWriteQueue.run(() => persistPreparedWorkspaceMetadata(prepared, generation, {
-			isCurrent: (scope, candidateGeneration) => !this.disposed && scope === this.currentStorageScope && candidateGeneration === this.viewLoadGeneration,
+			isCurrent: (scope, candidateGeneration) => !this.disposed && sameStorageScope(scope, this.currentStorageScope) && candidateGeneration === this.viewLoadGeneration,
 			writeJson: (filePath, value) => this.writeWorkspaceMetadata(filePath, value),
 			deleteFile: filePath => fileUtils.deleteJsonFileAsync(filePath),
 			reportOrderWriteFailure: () => logger.showWarningMessage(localize("providers.CodeBookmarkViewProvider.unableToSaveTheWorkspaceFileOrderCheckBookmark")),
@@ -1575,7 +1572,7 @@ export class CodeBookmarksViewProvider implements vscode.TreeDataProvider<Bookma
 	}
 
 	private uriMatchesCurrentScope(uri: vscode.Uri): boolean {
-		return this.currentStorageScope !== undefined && this.storageScopeForUri(uri) === this.currentStorageScope
+		return this.currentStorageScope !== undefined && sameStorageScope(this.storageScopeForUri(uri), this.currentStorageScope)
 	}
 
 	private bookmarkViewRefreshPort(): BookmarkViewRefreshPort {
@@ -1609,7 +1606,7 @@ export class CodeBookmarksViewProvider implements vscode.TreeDataProvider<Bookma
 			initView: (scopePath, generation, storageScope) =>
 				this.initViewEditor(scopePath, true, generation, storageScope),
 			isCurrent: (generation, storageScope) =>
-				generation === this.viewLoadGeneration && this.currentStorageScope === storageScope,
+				generation === this.viewLoadGeneration && sameStorageScope(this.currentStorageScope, storageScope),
 			treeVisible: () => this.treeView?.visible === true,
 			reportRefreshFailure: error => logger.error(localize("providers.CodeBookmarkViewProvider.failedToRefreshTheBookmarkView", { errorMessage: errorMessage(error) })),
 		}

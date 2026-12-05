@@ -205,6 +205,31 @@ async function main() {
   ])
 
   events.length = 0
+  single.isPinned = true
+  single.refreshDisplayProps()
+  await runUpdateBookmarkPosition(single, port)
+  assert.equal(single.isPinned, true)
+  assert.equal(single.contextValue, 'bookmarkPinned')
+  single.isPinned = false
+  single.refreshDisplayProps()
+
+  const invalidTarget = new Bookmark({
+    id: 'invalid-target',
+    label: 'Broken anchor',
+    path: 'src/sample.ts',
+    isInvalid: true,
+    start: new CursorIndex(0, 0),
+    end: new CursorIndex(0, 0),
+  })
+  currentBookmarks.set(invalidTarget.id, invalidTarget)
+  events.length = 0
+  inputResults.push('Recovered label')
+  await runUpdateBookmarkPositionAndRename(invalidTarget, port)
+  assert.equal(inputOptions.at(-1).value, 'Broken anchor')
+  assert.equal(invalidTarget.isBookmarkInvalid, false)
+  assert.equal(invalidTarget.label, 'Recovered label')
+
+  events.length = 0
   inputResults.push('position label')
   await runUpdateBookmarkPositionAndRename(single, port)
   assert.equal(single.label, 'position label')

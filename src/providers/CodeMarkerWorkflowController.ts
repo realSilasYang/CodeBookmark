@@ -12,7 +12,7 @@ import { allBookmarks } from '../models/BookmarkOwnership'
 import { fileUtils } from '../util/FileUtils'
 import { LanguageCommentProfileRegistry } from '../util/LanguageCommentProfiles'
 import { logger } from '../util/Logger'
-import { normalizedAbsolutePath } from '../util/AbsolutePath'
+import { absolutePathKey } from '../util/AbsolutePath'
 import { performanceMonitor } from '../util/PerformanceMonitor'
 import {
 	isExcludedSourceRelativePath,
@@ -160,7 +160,7 @@ export class CodeMarkerWorkflowController {
 		documentUri: document => document.uri,
 		isFileUri: uri => uri.scheme === 'file',
 		filePath: uri => uri.fsPath,
-		sameFilePath: (left, right) => normalizedAbsolutePath(left) === normalizedAbsolutePath(right),
+		sameFilePath: (left, right) => absolutePathKey(left) === absolutePathKey(right),
 		documentLines: textDocumentLines,
 		documentLanguage: document => document.languageId,
 		profilesInitialized: () => this.profiles.isInitialized,
@@ -281,7 +281,7 @@ export class CodeMarkerWorkflowController {
 				new vscode.RelativePattern(folder, glob),
 				SOURCE_SCAN_EXCLUDE_GLOB,
 			),
-			uriKey: uri => normalizedAbsolutePath(uri.fsPath),
+			uriKey: uri => absolutePathKey(uri.fsPath),
 			isCurrent: (candidateScope, candidateGeneration) => candidateGeneration === this.lifecycle.currentWorkspaceScanGeneration
 				&& this.port.currentStorageScope() === candidateScope,
 			existingMarkerCandidates: () => allBookmarks(this.port.bookmarks())

@@ -46,11 +46,8 @@ function normalizeAnchor(value: unknown): string {
 
 function normalizeLabel(value: unknown): string {
 	if (typeof value !== 'string') return ''
-	const sanitized = [...value].map(character => {
-		const code = character.charCodeAt(0)
-		return code < 32 || code === 127 ? ' ' : character
-	}).join('')
-	return sanitized.trim().replace(/\s+/g, ' ').slice(0, MAX_LABEL_LENGTH)
+	// eslint-disable-next-line no-control-regex
+	return value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().replace(/\s+/g, ' ').slice(0, MAX_LABEL_LENGTH)
 }
 
 function generatedBookmarkItems(payload: unknown): unknown[] {

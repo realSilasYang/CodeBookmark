@@ -70,6 +70,13 @@ assert.deepEqual(standalone.projection.children(undefined, standalone.port), [se
 assert.equal(standalone.projection.parent(firstBookmark, standalone.port), undefined)
 standalone.state.currentScopeFilePath = 'C:/workspace/src/b.ts'
 assert.deepEqual(standalone.projection.standaloneRoots(standalone.port), secondFile.children)
+if (process.platform === 'win32') {
+  const casedFile = item('cased-file', 'c:/standalone/userChrome.css', true, [item('cased-mark', 'c:/standalone/userChrome.css')])
+  const casedStandalone = createHarness([casedFile])
+  casedStandalone.port.relativeBookmarkPath = absolutePath => absolutePath.replace(/\\/g, '/')
+  casedStandalone.state.currentScopeFilePath = 'C:\\Standalone\\userChrome.css'
+  assert.deepEqual(casedStandalone.projection.standaloneRoots(casedStandalone.port), casedFile.children)
+}
 assert.deepEqual(standalone.projection.children({ id: 'file-a' }, standalone.port), [secondBookmark, firstBookmark])
 assert.deepEqual(standalone.projection.children({ id: 'missing' }, standalone.port), [])
 

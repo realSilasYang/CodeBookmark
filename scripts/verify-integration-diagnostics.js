@@ -20,14 +20,21 @@ const knownDiagnostics = [
   '[main 2026-08-08T00:00:00.000Z] [AgentHost:stderr] (node:456) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized\n(Use `Code --trace-deprecation ...` to show where the warning was created)',
   'Unknown channel: agentHostClientProxy',
   'Unknown channel: agentHostClientByokLm',
+  "Via 'product.json#extensionEnabledApiProposals' extension 'ms-vscode.remote-repositories' wants API proposal 'timeline' but that proposal DOES NOT EXIST. Likely, the proposal has been finalized (check 'vscode.d.ts') or was abandoned.",
+  "[AgentHostCustomizationMarketplace] Unable to load session-bound SDK installation receipts { name: 'Error' }",
+  '[main 2026-12-03T15:24:53.944Z] AgentHostStarter: cannot create window connection: Agent Host process manager is shutting down.',
+  "Creation of workbench contribution 'workbench.contrib.chat.clientToolSets' took 127ms.",
+  "[CloudSandboxApi] No 'github' session with scopes [read:user, user:email, repo, workflow]",
   '[34240:0723/134735.530:ERROR:gpu\\ipc\\client\\command_buffer_proxy_impl.cc:488] GPU state invalid after WaitForGetOffsetInRange.',
   'Failed to create default profile extensions manifest in extensions installation folder. file:///c%3A/Temp/codebookmark/extensions 如果未设置覆盖标记，则无法创建文件“vscode-userdata:/c:/Temp/codebookmark/extensions/extensions.json”，因为它已存在',
+  "Failed to create default profile extensions manifest in extensions installation folder. file:///c%3A/Temp/codebookmark/extensions Unable to create file 'vscode-userdata:/c:/Temp/codebookmark/extensions/extensions.json' that already exists when overwrite flag is not set",
+  "[node.js fs] readdir with filetypes failed with error:  Error: EPERM: operation not permitted, scandir 'd:\\workspace\\.vscode-test\\debug-host\\User\\globalStorage\\vscode.git\\askpass\\7078'\n\tat async Object.readdir (node:internal/original-fs/promises:1668:18)\n\tat async Object.readDirectory (file:///d:/VSCode/resources/app/out/vs/workbench/api/node/extensionHostProcess.js:168:19341)\n\tat async Object.readDirectory (d:\\VSCode\\resources\\app\\extensions\\TypeScriptTeam.jsts-chat-features\\dist\\extension.js:19:25682)",
 ].join('\n')
 
 const stripped = stripKnownExternalDiagnostics(knownDiagnostics)
-assert.equal(stripped.count, 10)
+assert.equal(stripped.count, 17)
 assert.equal(stripped.remaining.trim(), '')
-assert.equal(assertNoUnexpectedExtensionHostDiagnostics(knownDiagnostics, ''), 10)
+assert.equal(assertNoUnexpectedExtensionHostDiagnostics(knownDiagnostics, ''), 17)
 assert.throws(
   () => assertNoUnexpectedExtensionHostDiagnostics('Error: CodeBookmark activation failed', ''),
   /Unexpected Extension Host diagnostics/,
@@ -154,6 +161,12 @@ assert.deepEqual(findProjectDiagnosticsInLog(
     + `  at installMutex (${downloadedMainStack}:561:26599)`,
   root,
   'main.log',
+), [])
+assert.deepEqual(findProjectDiagnosticsInLog(
+  `2026-07-23 13:00:00.000 [warning] [node.js fs] readdir with filetypes failed with error:  Error: EPERM: operation not permitted, scandir '${path.join(root, '.vscode-test', 'debug-host')}'\n`
+    + '  at async Object.readDirectory (d:\\VSCode\\resources\\app\\extensions\\TypeScriptTeam.jsts-chat-features\\dist\\extension.js:19:25682)',
+  root,
+  'renderer.log',
 ), [])
 assert.equal(findProjectDiagnosticsInLog(
   '2026-07-23 13:00:00.000 [error] ProxyResolver#resolveProxy undefined Canceled: Canceled\n'

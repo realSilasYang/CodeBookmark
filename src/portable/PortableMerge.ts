@@ -128,6 +128,8 @@ export function mergePortableBookmarks(
 		if (baseValue !== undefined && currentValue === baseValue) {
 			const idsWithoutCurrent = collectUsedIds(output.filter((_, index) => index !== currentIndex))
 			output[currentIndex] = cloneIncoming(incomingRoot, mappings, idsWithoutCurrent, false)
+			usedIds.clear()
+			for (const id of idsWithoutCurrent) usedIds.add(id)
 			updated++
 			continue
 		}

@@ -5,7 +5,7 @@
 import fs = require('fs')
 import * as path from 'path'
 import * as vscode from 'vscode'
-import { CursorIndex, type Bookmark } from '../models/Bookmark'
+import { bookmarkLabelText, CursorIndex, type Bookmark } from '../models/Bookmark'
 import { formatBookmarkLevelSummary, summarizeBookmarks } from '../util/BookmarkStatistics'
 import { ContextBookmark } from '../util/ContextValue'
 import { Helper } from '../util/Helper'
@@ -67,7 +67,7 @@ function bookmarkDepth(bookmark: Bookmark): number {
 async function promptForLabel(bookmark: Bookmark): Promise<string | undefined> {
 	const newLabel = await vscode.window.showInputBox({
 		prompt: localize("providers.BookmarkEditingWorkflowRunner.editBookmarkLabel"),
-		value: `${bookmark.label}`,
+		value: bookmarkLabelText(bookmark.label),
 	})
 	if (newLabel === undefined) return undefined
 	if (newLabel.trim() === '') {
@@ -79,12 +79,13 @@ async function promptForLabel(bookmark: Bookmark): Promise<string | undefined> {
 
 async function editLabel(bookmark: Bookmark, port: BookmarkEditingWorkflowPort): Promise<boolean> {
 	const newLabel = await promptForLabel(bookmark)
-	if (newLabel === undefined || newLabel === `${bookmark.label}`) return false
+	const current = port.findBookmark(bookmark)
+	if (!current || newLabel === undefined || newLabel === bookmarkLabelText(current.label)) return false
 	port.saveUndoState('renameBookmarks')
-	bookmark.label = newLabel
-	if (bookmark.isFile) bookmark.fileLabelCustomized = true
-	bookmark.refreshDisplayProps()
-	port.saveBookmarks([port.absoluteBookmarkPath(bookmark.path)])
+	current.label = newLabel
+	if (current.isFile) current.fileLabelCustomized = true
+	current.refreshDisplayProps()
+	port.saveBookmarks([port.absoluteBookmarkPath(current.path)])
 	port.refreshDecoration()
 	return true
 }
@@ -100,16 +101,20 @@ function replaceBookmark(
 		logger.showWarningMessage(localize("providers.BookmarkEditingWorkflowRunner.aBookmarkPositionCanOnlyBeUpdatedWithinIts"))
 		return
 	}
-	if (!skipSaveState) port.saveUndoState('updateBookmarkPosition')
 	const startPosition = editor.selection.start
 	const endPosition = editor.selection.end
+	if (typeof editor.document.lineCount === 'number'
+		&& (startPosition.line >= editor.document.lineCount || endPosition.line >= editor.document.lineCount)) {
+		return
+	}
+	if (!skipSaveState) port.saveUndoState('updateBookmarkPosition')
 	bookmark.content = startPosition.isEqual(endPosition)
 		? editor.document.lineAt(startPosition.line).text
 		: editor.document.getText(editor.selection)
 	bookmark.start = CursorIndex.from(startPosition)
 	bookmark.end = CursorIndex.from(endPosition)
 	port.updateBookmarkContextAnchors(bookmark, editor.document)
-	bookmark.contextValue = ContextBookmark.Bookmark
+	if (bookmark.isBookmarkInvalid) bookmark.contextValue = ContextBookmark.Bookmark
 	bookmark.refreshDisplayProps()
 	port.saveBookmarks([editor.document.uri.fsPath])
 	port.refreshDecoration()
@@ -133,7 +138,7 @@ export async function runRenameBookmark(
 	await fs.promises.mkdir(temporaryFolder, { recursive: true })
 	const temporaryUri = vscode.Uri.file(path.join(temporaryFolder, `batch-rename-${Date.now()}.txt`))
 	const content = resolvedTargets
-		.map(target => '\t'.repeat(bookmarkDepth(target)) + target.label)
+		.map(target => '\t'.repeat(bookmarkDepth(target)) + bookmarkLabelText(target.label))
 		.join('\n')
 	await fs.promises.writeFile(temporaryUri.fsPath, content, 'utf8')
 
@@ -158,7 +163,7 @@ export async function runRenameBookmark(
 				if (!current) continue
 				const newLabel = lines[index].replace(/^\t+/, '').trim()
 				const formatted = Helper.formatLabelSpacing(newLabel)
-				if (formatted && formatted !== `${current.label}`) changes.push({ bookmark: current, label: formatted })
+				if (formatted && formatted !== bookmarkLabelText(current.label)) changes.push({ bookmark: current, label: formatted })
 			}
 
 			if (changes.length > 0) {
@@ -210,9 +215,11 @@ export async function runUpdateBookmarkPositionAndRename(
 	}
 	const newLabel = await promptForLabel(current)
 	if (newLabel === undefined) return
+	const liveTarget = port.findBookmark(current)
+	if (!liveTarget) return
 	port.saveUndoState('updateBookmarkAndRename')
-	current.label = newLabel
-	replaceBookmark(current, port, true)
+	liveTarget.label = newLabel
+	replaceBookmark(liveTarget, port, true)
 }
 
 export async function runChangeBookmarkIcons(
@@ -236,7 +243,10 @@ export async function runChangeBookmarkIcons(
 		: undefined
 
 	port.showIconPicker(initialIcon, commonDefaultIcon, iconName => {
-		const changedBookmarks = resolvedTargets.filter(target => target.icon !== iconName)
+		const liveTargets = resolvedTargets
+			.map(target => port.findBookmark(target))
+			.filter((target): target is Bookmark => target !== undefined && !target.isBookmarkInvalid)
+		const changedBookmarks = liveTargets.filter(target => target.icon !== iconName)
 		if (changedBookmarks.length === 0) return
 		port.saveUndoState('changeBookmarkIcons')
 		const changedPaths = new Set<string>()

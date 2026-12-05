@@ -4,6 +4,7 @@
  */
 import type { Bookmark } from '../models/Bookmark'
 import { allBookmarks } from '../models/BookmarkOwnership'
+import { absolutePathKey } from '../util/AbsolutePath'
 import { fingerprintSourceFile, type SourceFingerprint } from '../util/ScriptIdentity'
 import type { SourceCandidateIndex } from './SourceCandidateIndex'
 
@@ -25,10 +26,12 @@ function sourceAnchors(fileNode: Bookmark): Bookmark[] {
 	return anchors
 }
 
-function anchorScore(content: string, anchors: readonly Bookmark[]): number {
+function indexSourceLines(content: string, needed: ReadonlySet<string>): {
+	lines: string[]
+	offsets: Map<string, number[]>
+} {
 	const lines = content.split(/\r?\n/).map(line => line.trim())
 	const offsets = new Map<string, number[]>()
-	const needed = new Set(anchors.map(anchor => anchor.content!.split(/\r?\n/, 1)[0].trim()))
 	for (let line = 0; line < lines.length; line++) {
 		const text = lines[line]
 		if (!needed.has(text)) continue
@@ -36,22 +39,110 @@ function anchorScore(content: string, anchors: readonly Bookmark[]): number {
 		matches.push(line)
 		offsets.set(text, matches)
 	}
+	return { lines, offsets }
+}
+
+function findAnchorPositions(
+	text: readonly string[],
+	lines: readonly string[],
+	offsets: ReadonlyMap<string, number[]>,
+): number[] {
+	return (offsets.get(text[0]) ?? []).filter(start =>
+		text.every((line, offset) => lines[start + offset] === line))
+}
+
+function isCorroboratedMatch(
+	anchor: Bookmark,
+	start: number,
+	lineCount: number,
+	lines: readonly string[],
+	minContextLength: number,
+): boolean {
+	const end = start + lineCount
+	const before = anchor.contextBefore?.trim()
+	const after = anchor.contextAfter?.trim()
+	return Boolean(
+		(before && before.length >= minContextLength && lines.slice(Math.max(0, start - CONTEXT_WINDOW), start).includes(before))
+		|| (after && after.length >= minContextLength && lines.slice(end, end + CONTEXT_WINDOW).includes(after)),
+	)
+}
+
+function anchorScore(content: string, anchors: readonly Bookmark[]): number {
+	const needed = new Set(anchors.map(anchor => anchor.content!.split(/\r?\n/, 1)[0].trim()))
+	const { lines, offsets } = indexSourceLines(content, needed)
 	let matches = 0
 	let corroborated = 0
 	for (const anchor of anchors) {
 		const text = anchor.content!.split(/\r?\n/).map(line => line.trim())
-		const found = (offsets.get(text[0]) ?? []).filter(start =>
-			text.every((line, offset) => lines[start + offset] === line))
+		const found = findAnchorPositions(text, lines, offsets)
 		if (found.length !== 1) continue
 		matches++
-		const start = found[0]
-		const end = start + text.length
-		const before = anchor.contextBefore?.trim()
-		const after = anchor.contextAfter?.trim()
-		if ((before && before.length >= 8 && lines.slice(Math.max(0, start - CONTEXT_WINDOW), start).includes(before))
-			|| (after && after.length >= 8 && lines.slice(end, end + CONTEXT_WINDOW).includes(after))) corroborated++
+		if (isCorroboratedMatch(anchor, found[0], text.length, lines, 8)) corroborated++
 	}
 	return matches >= 2 || corroborated > 0 ? matches + corroborated : 0
+}
+
+function hasSamePathManualBookmarkMatch(content: string, fileNode: Bookmark): boolean {
+	const manual = allBookmarks(fileNode.subs)
+		.filter(bookmark => !bookmark.isBookmarkInvalid && !bookmark.isCodeMarker && Boolean(bookmark.content?.trim()))
+		.slice(0, MAX_ANCHORS)
+	if (manual.length === 0) return false
+	const needed = new Set(manual.map(bookmark => bookmark.content!.trim().split(/\r?\n/, 1)[0].trim()))
+	const { lines, offsets } = indexSourceLines(content, needed)
+	let matchedCount = 0
+	let strongUnique = 0
+	let corroborated = 0
+	for (const bookmark of manual) {
+		const raw = bookmark.content!.trim()
+		const text = raw.split(/\r?\n/).map(line => line.trim())
+		const found = findAnchorPositions(text, lines, offsets)
+		if (found.length === 0) continue
+		matchedCount++
+		if (found.some(start => isCorroboratedMatch(bookmark, start, text.length, lines, 4))) {
+			corroborated++
+		} else if (found.length === 1 && (raw.match(/[\p{L}\p{N}_]/gu)?.length ?? 0) >= 8) {
+			strongUnique++
+		}
+	}
+	return corroborated > 0
+		|| strongUnique > 0
+		|| (matchedCount === manual.length && manual.some(bookmark => bookmark.content!.trim().replace(/\s+/gu, '').length >= 4))
+}
+
+export async function verifySamePathSource(
+	fileNode: Bookmark,
+	previous: SourceFingerprint | undefined,
+	targetPath: string,
+	candidates: SourceCandidateIndex,
+	allowWeakSingleAnchor: boolean,
+	checkCancelled: () => void,
+): Promise<boolean> {
+	checkCancelled()
+	const targetKey = absolutePathKey(targetPath)
+	const candidate = candidates.all.find(entry => absolutePathKey(entry.path) === targetKey)
+	if (!candidate) return false
+	if (previous) {
+		if (previous.device && previous.inode && previous.inode !== '0' && previous.birthtimeMs
+			&& candidate.fileSystemIdentity === `${previous.device}\0${previous.inode}`
+			&& previous.birthtimeMs === candidate.stat.birthtimeMs) {
+			return true
+		}
+		if (candidate.stat.size === previous.size) {
+			if (!candidates.fingerprints.has(candidate.path)) {
+				candidates.fingerprints.set(candidate.path, await fingerprintSourceFile(candidate.path))
+				checkCancelled()
+			}
+			if (candidates.fingerprints.get(candidate.path)?.sha256 === previous.sha256) return true
+		}
+	}
+	if (candidate.stat.size > MAX_SOURCE_BYTES) return false
+	const content = await candidates.readContent(candidate.path)
+	checkCancelled()
+	if (content === undefined) return false
+	const anchors = sourceAnchors(fileNode)
+	if (anchors.length > 0 && anchorScore(content, anchors) > 0) return true
+	if (!allowWeakSingleAnchor) return false
+	return hasSamePathManualBookmarkMatch(content, fileNode)
 }
 
 export async function findRelocatedSource(

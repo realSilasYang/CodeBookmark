@@ -9,7 +9,19 @@ export function normalizedAbsolutePath(value: string): string {
 }
 
 export function absolutePathKey(value: string): string {
-	return normalizedAbsolutePath(value)
+	const resolved = normalizedAbsolutePath(value)
+	return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+export function sameStorageScope(left: string | undefined, right: string | undefined): boolean {
+	if (left === right) return true
+	if (!left || !right) return false
+	for (const prefix of ['workspace:', 'file:'] as const) {
+		if (left.startsWith(prefix) && right.startsWith(prefix)) {
+			return absolutePathKey(left.slice(prefix.length)) === absolutePathKey(right.slice(prefix.length))
+		}
+	}
+	return false
 }
 
 export function isSameOrDescendantAbsolutePath(candidate: string, target: string): boolean {

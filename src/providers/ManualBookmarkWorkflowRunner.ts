@@ -24,6 +24,7 @@ export interface ManualBookmarkWorkflowPort {
 	saveBookmarks(filePaths: string[]): void
 	refreshDecoration(): void
 	expandPinnedContainer(bookmark: Bookmark): void
+	commitTopology?(): Promise<void>
 }
 
 function uniqueSelections(selections: readonly vscode.Selection[]): vscode.Selection[] {
@@ -35,9 +36,15 @@ function uniqueSelections(selections: readonly vscode.Selection[]): vscode.Selec
 	})
 }
 
+function safeLineText(document: vscode.TextDocument, line: number): string | undefined {
+	if (line < 0) return undefined
+	if (typeof document.lineCount === 'number' && line >= document.lineCount) return undefined
+	return document.lineAt(line).text
+}
+
 function defaultLabel(document: vscode.TextDocument, selection: vscode.Selection, maxLength: number): string {
 	const selected = document.getText(selection).split(/\r?\n/, 1)[0].trim()
-	const value = selected || document.lineAt(selection.start.line).text.trim() || localize("providers.ManualBookmarkWorkflowRunner.untitled")
+	const value = selected || safeLineText(document, selection.start.line)?.trim() || localize("providers.ManualBookmarkWorkflowRunner.untitled")
 	return value.slice(0, maxLength)
 }
 
@@ -48,9 +55,12 @@ function createBookmarkFromDocument(
 	start: vscode.Position,
 	end: vscode.Position,
 	port: ManualBookmarkWorkflowPort,
-): Bookmark {
+): Bookmark | undefined {
+	if (typeof document.lineCount === 'number' && (start.line >= document.lineCount || end.line >= document.lineCount)) {
+		return undefined
+	}
 	const content = start.isEqual(end)
-		? document.lineAt(start.line).text
+		? (safeLineText(document, start.line) ?? '')
 		: document.getText(new vscode.Range(start, end))
 	const bookmark = new Bookmark({
 		path: pathRel,
@@ -83,14 +93,15 @@ async function prepareBookmarks(
 			logger.showWarningMessage(localize("providers.ManualBookmarkWorkflowRunner.theLabelCannotBeEmpty"))
 			return undefined
 		}
-		return [createBookmarkFromDocument(
+		const created = createBookmarkFromDocument(
 			editor.document,
 			pathRel,
 			label,
 			selection.start,
 			selection.end,
 			port,
-		)]
+		)
+		return created ? [created] : []
 	}
 
 	const defaultLabels = deduplicated.map(selection => defaultLabel(editor.document, selection, 30))
@@ -100,14 +111,16 @@ async function prepareBookmarks(
 	})
 	if (labelString === undefined) return undefined
 	const labels = labelString.split('│').map(label => label.trim())
-	return deduplicated.map((selection, index) => createBookmarkFromDocument(
-		editor.document,
-		pathRel,
-		labels[index] || defaultLabels[index],
-		selection.start,
-		selection.end,
-		port,
-	))
+	return deduplicated
+		.map((selection, index) => createBookmarkFromDocument(
+			editor.document,
+			pathRel,
+			labels[index] || defaultLabels[index],
+			selection.start,
+			selection.end,
+			port,
+		))
+		.filter((bookmark): bookmark is Bookmark => bookmark !== undefined)
 }
 
 function addPreparedBookmarks(
@@ -140,6 +153,7 @@ export async function runForceAddBookmark(
 	const pinnedContainer = addPreparedBookmarks(bookmarks, port)
 	if (pinnedContainer) port.expandPinnedContainer(pinnedContainer)
 	port.saveBookmarks([editor.document.uri.fsPath])
+	if (pinnedContainer) await port.commitTopology?.()
 	port.refreshDecoration()
 	if (bookmarks.length > 1) {
 		const summary = formatBookmarkLevelSummary(summarizeBookmarks(bookmarks))
@@ -220,5 +234,6 @@ export async function runToggleBookmark(
 	const pinnedContainer = addPreparedBookmarks(bookmarksToAdd, port)
 	if (pinnedContainer) port.expandPinnedContainer(pinnedContainer)
 	port.saveBookmarks([editor.document.uri.fsPath])
+	if (pinnedContainer) await port.commitTopology?.()
 	port.refreshDecoration()
 }

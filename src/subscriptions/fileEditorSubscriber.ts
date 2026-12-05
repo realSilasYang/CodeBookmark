@@ -10,11 +10,12 @@ import { logger } from '../util/Logger'
 import { localize } from '../i18n/Localization'
 import { ExtensionConfig } from '../config/ExtensionConfig'
 import { isExcludedSourceRelativePath } from '../util/SourceFilePolicy'
+import { absolutePathKey } from '../util/AbsolutePath'
 export function fileEditorSubscriber(context: vscode.ExtensionContext,
 	bookmarkProvider: CodeBookmarksViewProvider,
 ) {
 	const sourceFileWatchers: vscode.Disposable[] = []
-	const pendingSourceAppearances = new Set<string>()
+	const pendingSourceAppearances = new Map<string, string>()
 	let sourceAppearanceTimer: NodeJS.Timeout | undefined
 	const isEligibleWorkspaceSource = (workspaceFolder: vscode.WorkspaceFolder, uri: vscode.Uri): boolean => {
 		if (uri.scheme !== 'file') return false
@@ -27,14 +28,15 @@ export function fileEditorSubscriber(context: vscode.ExtensionContext,
 		return uri.scheme === 'file' && (!workspaceFolder || isEligibleWorkspaceSource(workspaceFolder, uri))
 	}
 	const reconcileSourceAppearances = async (): Promise<void> => {
-		const paths = [...pendingSourceAppearances]
+		const paths = [...pendingSourceAppearances.values()]
 		pendingSourceAppearances.clear()
 		if (paths.length === 0) return
 		const changes = await bookmarkRepository.handleFileAppearances(paths)
 		await bookmarkProvider.applyRepositoryRelocations(changes)
 	}
 	const scheduleSourceAppearance = (absolutePath: string): void => {
-		pendingSourceAppearances.add(path.resolve(absolutePath))
+		const resolvedPath = path.resolve(absolutePath)
+		pendingSourceAppearances.set(absolutePathKey(resolvedPath), resolvedPath)
 		if (sourceAppearanceTimer) clearTimeout(sourceAppearanceTimer)
 		sourceAppearanceTimer = setTimeout(() => {
 			sourceAppearanceTimer = undefined
@@ -57,6 +59,9 @@ export function fileEditorSubscriber(context: vscode.ExtensionContext,
 			try {
 				const watcher = vscode.workspace.createFileSystemWatcher(
 					new vscode.RelativePattern(workspaceFolder, '**/*'),
+					false,
+					true,
+					true,
 				)
 					sourceFileWatchers.push(
 					watcher.onDidCreate(uri => {

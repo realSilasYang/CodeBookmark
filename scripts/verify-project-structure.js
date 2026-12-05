@@ -119,6 +119,7 @@ assert.match(gitignore, /^\/package\.nls\*\.json$/m)
 assert.doesNotMatch(gitignore, /^\.vscode\/settings\.json$/m)
 
 const settings = JSON.parse(fs.readFileSync(path.join(root, '.vscode', 'settings.json'), 'utf8'))
+assert.equal(settings['debug.javascript.enableNetworkView'], false)
 assert.equal(settings['explorer.fileNesting.enabled'], true)
 assert.equal(settings['explorer.fileNesting.expand'], false)
 assert.equal(

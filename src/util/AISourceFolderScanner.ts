@@ -30,7 +30,16 @@ export async function visitAISourceFilesInFolder(
 
 	async function traverse(currentPath: string, depth: number): Promise<boolean> {
 		if (depth > limits.maxDepth) throw new Error(localize("util.AISourceFolderScanner.theDirectoryIsDeeperThanLevelsChooseASmaller", { maxDepth: limits.maxDepth }))
-		const entries = await fs.promises.readdir(currentPath, { withFileTypes: true })
+		let entries: fs.Dirent[]
+		try {
+			entries = await fs.promises.readdir(currentPath, { withFileTypes: true })
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code
+			if (depth > 0 && (code === 'EPERM' || code === 'EACCES' || code === 'ENOENT' || code === 'ENOTDIR')) {
+				return false
+			}
+			throw error
+		}
 		entries.sort((left, right) => left.name.localeCompare(right.name))
 		scannedEntries += entries.length
 		if (scannedEntries > limits.maxEntries) {

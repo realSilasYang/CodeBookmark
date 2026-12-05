@@ -292,13 +292,22 @@ async function main() {
 
   const searchBookmark = bookmark('search', 'Search target', 'src/search.ts', 6)
   searchBookmark.content = 'target content'
-  searchedBookmarks = [searchBookmark]
+  const invalidSearchBookmark = new Bookmark({
+    id: 'search-invalid',
+    label: 'Invalid target',
+    path: 'src/search.ts',
+    isInvalid: true,
+    start: new CursorIndex(8, 0),
+    end: new CursorIndex(8, 0),
+  })
+  searchedBookmarks = [searchBookmark, invalidSearchBookmark]
   vscode.window.activeTextEditor = { document: { uri: { fsPath: 'C:\\workspace\\src\\search.ts' } } }
   quickPickSelector = items => items[0]
   quickPickCalls.length = 0
   commandCalls.length = 0
   await runSearchBookmarksInActiveFile(port)
   assert.equal(quickPickCalls[0].items[0].label, '$(bookmark) Search target')
+  assert.equal(quickPickCalls[0].items[1].label, '$(bookmark) Invalid target')
   assert.equal(quickPickCalls[0].items[0].description, '第 7 行')
   assert.equal(quickPickCalls[0].items[0].detail, 'target content')
   assert.deepEqual(quickPickCalls[0].options, {

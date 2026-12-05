@@ -11,11 +11,12 @@ import type { BookmarkSet } from '../models/BookmarkSet'
 import { ExtensionConfig } from '../config/ExtensionConfig'
 import { stableWorkspacePathHash } from './PathHash'
 import { fileChangeFingerprints } from './FileChangeFingerprint'
-import { temporarySiblingPath } from './AtomicFile'
+import { promoteTemporaryFile, temporarySiblingPath } from './AtomicFile'
 import { StickyBookmarkTracker } from './StickyBookmarkTracker'
 import { storageRootState } from './StorageRootState'
 import { workspaceScopeFolderPath } from './WorkspaceScopeFolderLifecycle'
 import { canonicalBookmarkPath } from './BookmarkPath'
+import { absolutePathKey } from './AbsolutePath'
 import { localize } from '../i18n/Localization'
 import { findOpenFileDocument } from './VscodeDocument'
 
@@ -57,7 +58,7 @@ class FileUtils {
 			if (!await fileChangeFingerprints.isCurrentHash(filePath, preparation.expectedDiskHash)) {
 				throw new Error(localize("util.FileUtils.bookmarkFileChangedExternallyDuringWrite", { filePath }))
 			}
-			await fs.promises.rename(tmpPath, filePath)
+			await promoteTemporaryFile(tmpPath, filePath)
 			fileChangeFingerprints.markWriteComplete(filePath, contentHash)
 			return true
 		} catch (error) {
@@ -92,24 +93,28 @@ class FileUtils {
 		scopeUri?: vscode.Uri,
 		signal?: AbortSignal,
 	): Promise<number> {
-		const byPath = new Map<string, Bookmark[]>()
+		const byPath = new Map<string, { filePath: string, group: Bookmark[] }>()
 		const collect = (items: BookmarkSet): void => {
 			for (const item of items) {
 				if (signal?.aborted) return
 				if (!item.isFile && !item.isCodeMarker && item.path) {
 					const absolutePath = this.relativeToAbsolute(item.path, scopeUri)
-					const group = byPath.get(absolutePath) ?? []
-					group.push(item)
-					byPath.set(absolutePath, group)
+					const key = absolutePathKey(absolutePath)
+					let entry = byPath.get(key)
+					if (!entry) {
+						entry = { filePath: absolutePath, group: [] }
+						byPath.set(key, entry)
+					}
+					entry.group.push(item)
 				}
 				collect(item.subs)
 			}
 		}
 		collect(bookmarks)
 		let relocated = 0
-		for (const [path, group] of byPath) {
+		for (const { filePath, group } of byPath.values()) {
 			if (signal?.aborted) break
-			const document = findOpenFileDocument(path)
+			const document = findOpenFileDocument(filePath)
 			if (!document) continue
 			try {
 				relocated += this.reconcileDocumentBookmarks(group, document)

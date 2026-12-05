@@ -4,7 +4,7 @@
  */
 import * as fs from 'fs'
 import * as path from 'path'
-import { normalizedAbsolutePath } from '../util/AbsolutePath'
+import { absolutePathKey, normalizedAbsolutePath } from '../util/AbsolutePath'
 import { SOURCE_SCAN_EXCLUDED_DIRECTORIES } from '../util/SourceFilePolicy'
 import type { SourceFingerprint } from '../util/ScriptIdentity'
 
@@ -45,7 +45,13 @@ export class SourceCandidateIndex {
 		paths: readonly string[],
 		checkCancelled: () => void,
 	): Promise<SourceCandidateIndex> {
-		const sortedPaths = [...new Set(paths.map(normalizedAbsolutePath))]
+		const uniqueByKey = new Map<string, string>()
+		for (const candidatePath of paths) {
+			const normalized = normalizedAbsolutePath(candidatePath)
+			const key = absolutePathKey(normalized)
+			if (!uniqueByKey.has(key)) uniqueByKey.set(key, normalized)
+		}
+		const sortedPaths = [...uniqueByKey.values()]
 			.sort((left, right) => left.localeCompare(right))
 		const candidates: Array<SourceCandidate | undefined> = new Array(sortedPaths.length)
 		let cursor = 0
@@ -108,10 +114,11 @@ export class SourceCandidateIndex {
 	}
 
 	async readContent(candidatePath: string): Promise<string | undefined> {
-		if (this.contents.has(candidatePath)) {
-			const cached = this.contents.get(candidatePath)
-			this.contents.delete(candidatePath)
-			this.contents.set(candidatePath, cached)
+		const key = absolutePathKey(candidatePath)
+		if (this.contents.has(key)) {
+			const cached = this.contents.get(key)
+			this.contents.delete(key)
+			this.contents.set(key, cached)
 			return cached
 		}
 		let content: string | undefined
@@ -121,7 +128,7 @@ export class SourceCandidateIndex {
 			content = undefined
 		}
 		if (content === undefined) {
-			this.contents.set(candidatePath, undefined)
+			this.contents.set(key, undefined)
 			return undefined
 		}
 		const bytes = Buffer.byteLength(content)
@@ -133,7 +140,7 @@ export class SourceCandidateIndex {
 				this.contents.delete(oldestPath)
 				if (oldest !== undefined) this.contentBytes -= Buffer.byteLength(oldest)
 			}
-			this.contents.set(candidatePath, content)
+			this.contents.set(key, content)
 			this.contentBytes += bytes
 		}
 		return content

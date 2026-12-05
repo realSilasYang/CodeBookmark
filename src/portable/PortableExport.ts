@@ -4,6 +4,7 @@
  */
 import * as path from 'path'
 import * as vscode from 'vscode'
+import { bookmarkLabelText } from '../models/Bookmark'
 import { projectBookmarksByOwner } from '../models/BookmarkOwnership'
 import type { BookmarkSet } from '../models/BookmarkSet'
 import { workspaceLayoutPersistence, type WorkspaceLayout, type WorkspaceNodeReference } from '../models/WorkspaceLayout'
@@ -147,7 +148,7 @@ export async function preparePortableExport(
 			throw new Error(`Bookmark source is outside the portable export root: ${absolutePath}`)
 		}
 		const fingerprint = await fingerprintPortableSource(absolutePath)
-		const label = projection.fileNode?.fileLabelCustomized ? `${projection.fileNode.label}` : undefined
+		const label = projection.fileNode?.fileLabelCustomized ? bookmarkLabelText(projection.fileNode.label) : undefined
 		const icon = projection.fileNode?.icon || undefined
 		const portableScriptId = reverseScriptMappings.get(projection.scriptId) ?? projection.scriptId
 		const bookmarks = remapBookmarkIds(projection.bookmarks, reverseBookmarkMappings, bookmarkMappings)

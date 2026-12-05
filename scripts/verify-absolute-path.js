@@ -17,7 +17,13 @@ const child = path.join(root, 'src', 'example.ts')
 const sibling = path.resolve('contract-workspace-other', 'example.ts')
 
 assert.equal(normalizedAbsolutePath(path.join(root, '.', 'src', '..')), root)
-assert.equal(absolutePathKey(path.join(root, 'src', '..')), root)
+assert.equal(absolutePathKey(path.join(root, 'src', '..')), absolutePathKey(root))
+if (process.platform === 'win32') {
+  assert.equal(
+    absolutePathKey('C:\\Users\\Demo\\Chrome\\userChrome.css'),
+    absolutePathKey('c:\\users\\demo\\chrome\\userchrome.css'),
+  )
+}
 assert.equal(isSameOrDescendantAbsolutePath(root, root), true)
 assert.equal(isSameOrDescendantAbsolutePath(child, root), true)
 assert.equal(isSameOrDescendantAbsolutePath(sibling, root), false)

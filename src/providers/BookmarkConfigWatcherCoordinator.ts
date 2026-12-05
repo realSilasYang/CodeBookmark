@@ -99,8 +99,12 @@ export class BookmarkConfigWatcherCoordinator {
 			await this.applyChanges(classification, port)
 		}
 
+		if (this.debounceTimer) {
+			this.scheduling.clearTimer(this.debounceTimer)
+			this.debounceTimer = undefined
+		}
 		await this.watcherLifecycle.replace(
-			[scriptFolder, workspaceFolder && workspaceFolder !== scriptFolder ? workspaceFolder : null],
+			[scriptFolder, workspaceFolder && (!scriptFolder || !port.sameDirectory(workspaceFolder, scriptFolder)) ? workspaceFolder : null],
 			{
 				isCurrent,
 				isDirectory: directory => port.isDirectory(directory),
@@ -129,7 +133,6 @@ export class BookmarkConfigWatcherCoordinator {
 				this.retryTimers.add(retryTimer)
 			},
 		)
-		if (this.debounceTimer) this.scheduling.clearTimer(this.debounceTimer)
 	}
 
 	closeWatchers(): void {

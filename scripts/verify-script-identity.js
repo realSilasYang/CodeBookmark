@@ -161,6 +161,167 @@ async function main() {
     const restored = await bookmarkRepository.readBookmarksFromFile([renamedScript])
     assert.equal(restored.length, 1)
     assert.equal(JSON.parse(fs.readFileSync(configPath, 'utf8')).script.missingSince, undefined)
+
+    // 单文件外部原子替换后 inode 与 birthtimeMs 都会改变，只要锚点仍在当前文件中就应恢复并刷新指纹。
+    const atomicStandaloneId = '10000000-0000-9000-1000-000000000034'
+    const atomicStandalonePath = path.join(sandbox, 'standalone-atomic.css')
+    const atomicOriginalContent = [
+      '/* === 顶部导航栏样式 === */',
+      '#nav-bar { display: flex; }',
+      '/* === 侧边栏自适应规则 === */',
+      '#sidebar-box { width: 280px; }',
+      '',
+    ].join('\n')
+    fs.writeFileSync(atomicStandalonePath, atomicOriginalContent)
+    const atomicConfigPath = path.join(storageRoot, 'scripts', `${atomicStandaloneId}.json`)
+    fs.writeFileSync(atomicConfigPath, JSON.stringify({
+      script: {
+        id: atomicStandaloneId,
+        path: atomicStandalonePath,
+        fingerprint: {
+          ...sourceFingerprint(atomicOriginalContent),
+          device: 'previous-device',
+          inode: 'previous-inode',
+          birthtimeMs: 1_700_000_000_000,
+        },
+        lastSeenAt: Date.now(),
+      },
+      bookmarks: [
+        {
+          id: 'atomic-b1', createdAt: Date.now(), label: '顶部导航栏',
+          path: atomicStandalonePath, collapsibleState: 0, pinned: false,
+          content: '/* === 顶部导航栏样式 === */', contextAfter: '#nav-bar { display: flex; }',
+          iconName: '', isInvalid: false, params: '0,0,0,22', subs: [],
+        },
+        {
+          id: 'atomic-b2', createdAt: Date.now(), label: '侧边栏',
+          path: atomicStandalonePath, collapsibleState: 0, pinned: false,
+          content: '/* === 侧边栏自适应规则 === */', contextBefore: '#nav-bar { display: flex; }',
+          contextAfter: '#sidebar-box { width: 280px; }',
+          iconName: '', isInvalid: false, params: '2,0,2,23', subs: [],
+        },
+      ],
+    }))
+    const atomicUpdatedContent = `/* 外部新增的样式块 */\n.extra-rule { opacity: 0.9; }\n${atomicOriginalContent}`
+    const atomicTempPath = `${atomicStandalonePath}.tmp`
+    fs.writeFileSync(atomicTempPath, atomicUpdatedContent)
+    fs.unlinkSync(atomicStandalonePath)
+    fs.renameSync(atomicTempPath, atomicStandalonePath)
+    const lookupPath = process.platform === 'win32'
+      ? atomicStandalonePath.replace(/^([a-z]):/i, (_, drive) =>
+        `${drive === drive.toLowerCase() ? drive.toUpperCase() : drive.toLowerCase()}:`)
+      : atomicStandalonePath
+    bookmarkRepository.invalidateIndex()
+    const recoveredAtomic = await bookmarkRepository.readBookmarksFromFile([lookupPath])
+    assert.equal(recoveredAtomic.length, 1)
+    assert.equal(recoveredAtomic[0].scriptId, atomicStandaloneId)
+    assert.equal(recoveredAtomic[0].subs.size, 2)
+    const refreshedAtomicConfig = JSON.parse(fs.readFileSync(atomicConfigPath, 'utf8'))
+    assert.equal(refreshedAtomicConfig.script.fingerprint.size, Buffer.byteLength(atomicUpdatedContent))
+
+    // 单文件只有一条较短书签时，外部原子替换（无删除墓碑）只要保留该书签原文也应恢复。
+    const singleStandaloneId = '10000000-0000-9000-1000-000000000035'
+    const singleStandalonePath = path.join(sandbox, 'standalone-single.ts')
+    const singleOriginal = 'const x = 1\n'
+    fs.writeFileSync(singleStandalonePath, singleOriginal)
+    const singleConfigPath = path.join(storageRoot, 'scripts', `${singleStandaloneId}.json`)
+    fs.writeFileSync(singleConfigPath, JSON.stringify({
+      script: {
+        id: singleStandaloneId,
+        path: singleStandalonePath,
+        fingerprint: {
+          ...sourceFingerprint(singleOriginal),
+          device: 'previous-device',
+          inode: 'previous-inode',
+          birthtimeMs: 1_700_000_000_001,
+        },
+        lastSeenAt: Date.now(),
+      },
+      bookmarks: [{
+        id: 'single-b1', createdAt: Date.now(), label: '单条书签',
+        path: singleStandalonePath, collapsibleState: 0, pinned: false,
+        content: 'const x = 1', iconName: '', isInvalid: false,
+        params: '0,0,0,11', subs: [],
+      }],
+    }))
+    fs.writeFileSync(singleStandalonePath, '// 外部补充注释\nconst x = 1\n')
+    bookmarkRepository.invalidateIndex()
+    const recoveredSingle = await bookmarkRepository.readBookmarksFromFile([singleStandalonePath])
+    assert.equal(recoveredSingle.length, 1)
+    assert.equal(recoveredSingle[0].scriptId, singleStandaloneId)
+
+    // 单文件即使没有删除墓碑，被彻底替换成无关文件时也不能误绑并展示旧书签。
+    const replacedStandaloneId = '10000000-0000-9000-1000-000000000036'
+    const replacedStandalonePath = path.join(sandbox, 'standalone-replaced.ts')
+    const replacedOriginal = 'const expectedStandaloneBody = true\n'
+    const replacedConfigPath = path.join(storageRoot, 'scripts', `${replacedStandaloneId}.json`)
+    fs.writeFileSync(replacedConfigPath, JSON.stringify({
+      script: {
+        id: replacedStandaloneId,
+        path: replacedStandalonePath,
+        fingerprint: {
+          ...sourceFingerprint(replacedOriginal),
+          device: 'previous-device',
+          inode: 'previous-inode',
+          birthtimeMs: 1_700_000_000_002,
+        },
+        lastSeenAt: Date.now(),
+      },
+      bookmarks: [{
+        id: 'replaced-b1', createdAt: Date.now(), label: '原文件书签',
+        path: replacedStandalonePath, collapsibleState: 0, pinned: false,
+        content: 'const expectedStandaloneBody = true', iconName: '', isInvalid: false,
+        params: '0,0,0,35', subs: [],
+      }],
+    }))
+    fs.writeFileSync(replacedStandalonePath, 'const unrelatedReplacement = true\n')
+    bookmarkRepository.invalidateIndex()
+    const rejectedReplaced = await bookmarkRepository.readBookmarksFromFile([replacedStandalonePath])
+    assert.equal(rejectedReplaced.length, 0)
+    assert.equal(fs.existsSync(replacedConfigPath), true)
+
+    // 带删除墓碑的单文件若在返回时包含多条长锚点与上下文，也应通过锚点校验恢复绑定。
+    const editedTombstoneId = '10000000-0000-9000-1000-000000000037'
+    const editedTombstonePath = path.join(sandbox, 'standalone-tombstone-edited.css')
+    const editedTombstoneOriginal = [
+      '/* userChromeHeaderSection */',
+      ':root { --uc-accent-primary: #48364e; }',
+      '/* sidebarContainerSection */',
+      '#sidebar-box { min-width: 240px; }',
+      '',
+    ].join('\n')
+    fs.writeFileSync(editedTombstonePath, editedTombstoneOriginal)
+    const editedTombstoneConfigPath = path.join(storageRoot, 'scripts', `${editedTombstoneId}.json`)
+    fs.writeFileSync(editedTombstoneConfigPath, JSON.stringify({
+      script: {
+        id: editedTombstoneId,
+        path: editedTombstonePath,
+        fingerprint: sourceFingerprint(editedTombstoneOriginal),
+        missingSince: Date.now() - 10_000,
+        lastSeenAt: Date.now() - 10_000,
+      },
+      bookmarks: [
+        {
+          id: 'tomb-b1', createdAt: Date.now(), label: 'Header',
+          path: editedTombstonePath, collapsibleState: 0, pinned: false,
+          content: '/* userChromeHeaderSection */', contextAfter: ':root { --uc-accent-primary: #48364e; }',
+          iconName: '', isInvalid: false, params: '0,0,0,29', subs: [],
+        },
+        {
+          id: 'tomb-b2', createdAt: Date.now(), label: 'Sidebar',
+          path: editedTombstonePath, collapsibleState: 0, pinned: false,
+          content: '/* sidebarContainerSection */', contextBefore: ':root { --uc-accent-primary: #48364e; }',
+          contextAfter: '#sidebar-box { min-width: 240px; }',
+          iconName: '', isInvalid: false, params: '2,0,2,30', subs: [],
+        },
+      ],
+    }))
+    fs.writeFileSync(editedTombstonePath, `/* 新加入前缀 */\n${editedTombstoneOriginal}`)
+    bookmarkRepository.invalidateIndex()
+    const recoveredEditedTombstone = await bookmarkRepository.readBookmarksFromFile([editedTombstonePath])
+    assert.equal(recoveredEditedTombstone.length, 1)
+    assert.equal(recoveredEditedTombstone[0].scriptId, editedTombstoneId)
+    assert.equal(JSON.parse(fs.readFileSync(editedTombstoneConfigPath, 'utf8')).script.missingSince, undefined)
   } finally {
     fs.rmSync(sandbox, { recursive: true, force: true })
   }

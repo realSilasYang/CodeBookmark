@@ -37,6 +37,34 @@ interface BookmarkTreeItemModel {
 	parent?: BookmarkTreeItemModel
 }
 
+interface CachedThemeIcons {
+	readonly ctor: unknown
+	readonly invalid: vscode.ThemeIcon
+	readonly file: vscode.ThemeIcon
+	readonly pinnedFolder: vscode.ThemeIcon
+	readonly folder: vscode.ThemeIcon
+	readonly bookmark: vscode.ThemeIcon
+	readonly level1: vscode.ThemeIcon
+	readonly level2: vscode.ThemeIcon
+}
+
+let cachedThemeIcons: CachedThemeIcons | undefined
+
+function sharedThemeIcons(): CachedThemeIcons {
+	if (cachedThemeIcons?.ctor === vscode.ThemeIcon) return cachedThemeIcons
+	cachedThemeIcons = {
+		ctor: vscode.ThemeIcon,
+		invalid: new vscode.ThemeIcon('warning', new vscode.ThemeColor('charts.yellow')),
+		file: new vscode.ThemeIcon('file'),
+		pinnedFolder: new vscode.ThemeIcon('folder-opened', new vscode.ThemeColor('charts.green')),
+		folder: new vscode.ThemeIcon('folder'),
+		bookmark: new vscode.ThemeIcon('bookmark'),
+		level1: new vscode.ThemeIcon('bookmark', new vscode.ThemeColor('codebookmark.color.Lvl1Orange')),
+		level2: new vscode.ThemeIcon('bookmark', new vscode.ThemeColor('codebookmark.color.Lvl2Blue')),
+	}
+	return cachedThemeIcons
+}
+
 function tooltipUri(uri: vscode.Uri): string {
 	const relativeHomePath = path.relative(os.homedir(), uri.fsPath)
 	if (relativeHomePath === '' || (!relativeHomePath.startsWith('..') && !path.isAbsolute(relativeHomePath))) {
@@ -133,30 +161,31 @@ export function refreshBookmarkTreeItem(
 	}
 
 	updateTooltip(item, sourcePath)
+	const icons = sharedThemeIcons()
 	if (item.isBookmarkInvalid) {
-		item.iconPath = new vscode.ThemeIcon('warning', new vscode.ThemeColor('charts.yellow'))
+		item.iconPath = icons.invalid
 		return signature
 	}
 	if (item.isFile) {
 		if (item.icon) item.iconPath = bookmarkIcon.getCustomIcon(item.icon)
-		else if (item.isPinned) item.iconPath = new vscode.ThemeIcon('folder-opened', new vscode.ThemeColor('charts.green'))
-		else item.iconPath = new vscode.ThemeIcon('file')
+		else if (item.isPinned) item.iconPath = icons.pinnedFolder
+		else item.iconPath = icons.file
 		return signature
 	}
 
 	if (item.isPinned) {
-		item.iconPath = new vscode.ThemeIcon('folder-opened', new vscode.ThemeColor('charts.green'))
+		item.iconPath = icons.pinnedFolder
 	} else if (item.icon === '') {
 		if (item.subs.size > 0) {
 			if (level === 1) {
-				item.iconPath = new vscode.ThemeIcon('bookmark', new vscode.ThemeColor('codebookmark.color.Lvl1Orange'))
+				item.iconPath = icons.level1
 			} else if (level === 2) {
-				item.iconPath = new vscode.ThemeIcon('bookmark', new vscode.ThemeColor('codebookmark.color.Lvl2Blue'))
+				item.iconPath = icons.level2
 			} else {
-				item.iconPath = new vscode.ThemeIcon('folder')
+				item.iconPath = icons.folder
 			}
 		} else {
-			item.iconPath = new vscode.ThemeIcon('bookmark')
+			item.iconPath = icons.bookmark
 		}
 	} else {
 		item.iconPath = bookmarkIcon.getCustomIcon(item.icon)

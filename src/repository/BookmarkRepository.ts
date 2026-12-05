@@ -39,7 +39,7 @@ import { inferDirectoryRelocation, planScriptRelocation } from './ScriptRelocati
 import { recoverScriptRelocations } from './ScriptRelocationRecovery'
 import { WorkspaceOrderStore } from './WorkspaceOrderStore'
 import { SourceCandidateIndex } from './SourceCandidateIndex'
-import { findRelocatedSource } from './SourceRelocationMatcher'
+import { findRelocatedSource, verifySamePathSource } from './SourceRelocationMatcher'
 import {
 	bookmarkItems,
 	createScriptEnvelope,
@@ -179,16 +179,41 @@ class CodeBookmarksRepository {
 		return { data: data as BookmarkFileEnvelope, filePath }
 	}
 
-	private async originalPathIsAvailable(entry: ScriptIndexEntry): Promise<boolean> {
-		if (!await pathExists(entry.metadata.path)) return false
+	private async computeOriginalPathAvailable(entry: ScriptIndexEntry): Promise<boolean> {
+		let stat: fs.Stats
+		try {
+			stat = await fs.promises.stat(entry.metadata.path)
+		} catch {
+			return false
+		}
+		if (!stat.isFile()) return false
 		const expected = entry.metadata.fingerprint
 		if (!expected) return entry.metadata.missingSince === undefined
+		if (stat.size > 32 * 1024 * 1024) return false
+		// 非墓碑条目只要设备号、inode 与创建时间一致，说明仍是同一物理文件（含原地编辑），无需重复流式计算 SHA-256。
+		if (entry.metadata.missingSince === undefined
+			&& expected.device !== undefined && expected.inode !== undefined && expected.inode !== '0'
+			&& String(stat.dev) === expected.device && String(stat.ino) === expected.inode
+			&& (expected.birthtimeMs === undefined || expected.birthtimeMs === Math.trunc(stat.birthtimeMs))) {
+			return true
+		}
+		if (stat.size !== expected.size) return false
 		const current = await fingerprintSourceFile(entry.metadata.path)
-		if (current?.sha256 === expected.sha256) return true
-		if (entry.metadata.missingSince !== undefined || !current) return false
-		return expected.device !== undefined && expected.inode !== undefined && expected.inode !== '0'
-			&& current.device === expected.device && current.inode === expected.inode
-			&& (expected.birthtimeMs === undefined || expected.birthtimeMs === current.birthtimeMs)
+		return current?.sha256 === expected.sha256
+	}
+
+	private originalPathIsAvailable(
+		entry: ScriptIndexEntry,
+		cache?: Map<string, Promise<boolean>>,
+	): Promise<boolean> {
+		if (!cache) return this.computeOriginalPathAvailable(entry)
+		const cacheKey = `${entry.id}\0${entry.metadata.path}\0${entry.metadata.missingSince ?? ''}\0${entry.metadata.fingerprint?.sha256 ?? ''}`
+		let pending = cache.get(cacheKey)
+		if (!pending) {
+			pending = this.computeOriginalPathAvailable(entry)
+			cache.set(cacheKey, pending)
+		}
+		return pending
 	}
 
 	private async rebuildIndex(storageRoot: string, signal?: AbortSignal): Promise<void> {
@@ -198,27 +223,44 @@ class CodeBookmarksRepository {
 		const folder = this.scriptFolder(storageRoot)
 		const files = await fs.promises.readdir(folder)
 		throwIfReadCancelled(signal)
+		const validFiles: string[] = []
 		for (const file of files) {
-			throwIfReadCancelled(signal)
 			const id = path.basename(file, path.extname(file))
-			if (path.extname(file).toLowerCase() !== '.json' || !isScriptId(id)) continue
-			const filePath = path.join(folder, file)
-			try {
-				const { data } = await this.readBookmarkFile(filePath)
+			if (path.extname(file).toLowerCase() === '.json' && isScriptId(id)) validFiles.push(file)
+		}
+		const loadedEntries = new Array<ScriptIndexEntry | undefined>(validFiles.length)
+		let cursor = 0
+		const worker = async (): Promise<void> => {
+			while (cursor < validFiles.length) {
+				const index = cursor++
 				throwIfReadCancelled(signal)
-				const metadata = scriptMetadata(data)
-				if (metadata) this.indexEntry({ id: metadata.id, filePath, metadata })
-			} catch (error) {
-				if (isBookmarkReadCancelled(error)) throw error
-				logger.error(localize("repository.BookmarkRepository.skippedADamagedGlobalScriptBookmarkConfiguration", { filePath, error }))
+				const filePath = path.join(folder, validFiles[index])
+				try {
+					const { data } = await this.readBookmarkFile(filePath)
+					throwIfReadCancelled(signal)
+					const metadata = scriptMetadata(data)
+					if (metadata) loadedEntries[index] = { id: metadata.id, filePath, metadata }
+				} catch (error) {
+					if (isBookmarkReadCancelled(error)) throw error
+					logger.error(localize("repository.BookmarkRepository.skippedADamagedGlobalScriptBookmarkConfiguration", { filePath, error }))
+				}
 			}
 		}
+		await Promise.all(Array.from({ length: Math.min(16, validFiles.length) }, () => worker()))
+		throwIfReadCancelled(signal)
+		for (const entry of loadedEntries) {
+			if (entry) this.indexEntry(entry)
+		}
 		this.scriptIndex.markReady()
-		const paths = new Set(this.scriptIndex.values().map(entry => absolutePathKey(entry.metadata.path)))
-		for (const pathKey of paths) {
+		const checkedPaths = new Set<string>()
+		for (const entry of this.scriptIndex.values()) {
 			throwIfReadCancelled(signal)
-			const duplicates = this.scriptIndex.values().filter(entry => absolutePathKey(entry.metadata.path) === pathKey)
-			if (duplicates.length > 1) await this.reconcileDuplicatePath(duplicates[0].metadata.path, undefined, signal)
+			const pathKey = absolutePathKey(entry.metadata.path)
+			if (checkedPaths.has(pathKey)) continue
+			checkedPaths.add(pathKey)
+			if (this.entriesAtAbsolutePath(entry.metadata.path).length > 1) {
+				await this.reconcileDuplicatePath(entry.metadata.path, undefined, signal)
+			}
 		}
 	}
 
@@ -358,13 +400,22 @@ class CodeBookmarksRepository {
 	private async reconcileMissingEntriesInWorkspace(
 		workspaceRoot: string,
 		signal?: AbortSignal,
+		availabilityCache?: Map<string, Promise<boolean>>,
 	): Promise<MissingReconciliation> {
 		throwIfReadCancelled(signal)
-		const missingEntries: ScriptIndexEntry[] = []
-		for (const entry of this.scriptIndex.values()) {
-			throwIfReadCancelled(signal)
-			if (!await this.originalPathIsAvailable(entry)) missingEntries.push(entry)
+		const allEntries = this.scriptIndex.values()
+		const missingFlags = new Array<boolean>(allEntries.length)
+		let checkCursor = 0
+		const checkWorker = async (): Promise<void> => {
+			while (checkCursor < allEntries.length) {
+				const index = checkCursor++
+				throwIfReadCancelled(signal)
+				missingFlags[index] = !await this.originalPathIsAvailable(allEntries[index], availabilityCache)
+			}
 		}
+		await Promise.all(Array.from({ length: Math.min(16, allEntries.length) }, () => checkWorker()))
+		throwIfReadCancelled(signal)
+		const missingEntries = allEntries.filter((_, index) => missingFlags[index])
 		if (missingEntries.length === 0) return { ambiguousTargets: new Set() }
 		const candidates = await this.sourceCandidates(workspaceRoot, signal)
 		const matchesByTarget = new Map<string, Array<{
@@ -509,6 +560,7 @@ class CodeBookmarksRepository {
 		storageRoot: string,
 		activeAbsolutePath: string,
 		signal?: AbortSignal,
+		availabilityCache?: Map<string, Promise<boolean>>,
 	): Promise<void> {
 		throwIfReadCancelled(signal)
 		if (this.entriesAtAbsolutePath(activeAbsolutePath).length > 0) return
@@ -521,7 +573,7 @@ class CodeBookmarksRepository {
 			throwIfReadCancelled(signal)
 			// missingSince 只说明旧路径暂时找不到，不等于用户删除了这份书签配置。
 			// 外部移动常被拆成删除和创建，所以这些墓碑仍要用 inode、指纹和内容参与新文件匹配。
-			if (await this.originalPathIsAvailable(entry)) continue
+			if (await this.originalPathIsAvailable(entry, availabilityCache)) continue
 			throwIfReadCancelled(signal)
 			try {
 				const data = (await this.readBookmarkFile(entry.filePath)).data
@@ -700,13 +752,14 @@ class CodeBookmarksRepository {
 			const workspaceFolder = activeUri
 				? vscode.workspace.getWorkspaceFolder(activeUri)
 				: vscode.workspace.workspaceFolders?.[0]
+			const availabilityCache = new Map<string, Promise<boolean>>()
 			// 根目录整体移动时，旧顺序表一次携带了全部子项关系。先恢复这项聚合信息，
 			// 再做逐文件指纹匹配；反过来会按扫描先后追加脚本，打乱用户保存的排列。
-			if (activeAbsolutePath) await this.resolveActiveFileRelocation(storageRoot, activeAbsolutePath, signal)
+			if (activeAbsolutePath) await this.resolveActiveFileRelocation(storageRoot, activeAbsolutePath, signal, availabilityCache)
 			let ambiguousRelocationTargets = new Set<string>()
 			let workspaceCandidates: SourceCandidateIndex | undefined
 			if (!configFileNames && workspaceFolder) {
-				const reconciliation = await this.reconcileMissingEntriesInWorkspace(workspaceFolder.uri.fsPath, signal)
+				const reconciliation = await this.reconcileMissingEntriesInWorkspace(workspaceFolder.uri.fsPath, signal, availabilityCache)
 				ambiguousRelocationTargets = reconciliation.ambiguousTargets
 				workspaceCandidates = reconciliation.candidates
 			}
@@ -747,36 +800,65 @@ class CodeBookmarksRepository {
 							relocationApplied = true
 						}
 					}
-					const originalAvailable = await this.originalPathIsAvailable(entry)
+					const originalAvailable = relocationApplied
+						? true
+						: await this.originalPathIsAvailable(entry, availabilityCache)
+					let skippedAmbiguousRelocation = false
 					if ((!originalAvailable || tombstonePathMismatch) && workspaceFolder) {
-						if (ambiguousRelocationTargets.size > 0) {
-							const storageNode = this.createFileNode(data, entry.metadata.path)
-							const candidates = workspaceCandidates ?? await this.sourceCandidates(workspaceFolder.uri.fsPath, signal)
-							const possible = storageNode
-								? await this.findRelocatedSource(storageNode, data, candidates, signal)
-								: undefined
-							if (possible && ambiguousRelocationTargets.has(absolutePathKey(possible))) continue
-						}
-						throwIfReadCancelled(signal)
 						workspaceCandidates ??= await this.sourceCandidates(workspaceFolder.uri.fsPath, signal)
 						const storageNode = this.createFileNode(data, entry.metadata.path)
-						relocatedPath = storageNode
+						const possible = storageNode
 							? await this.findRelocatedSource(storageNode, data, workspaceCandidates, signal)
 							: undefined
-						if (relocatedPath && !this.entriesAtAbsolutePath(relocatedPath).some(existing => existing.id !== entry.id)) {
-							data = await this.enqueueRelocation(() => {
+						if (possible && ambiguousRelocationTargets.has(absolutePathKey(possible))) {
+							skippedAmbiguousRelocation = true
+						} else {
+							relocatedPath = possible
+							if (relocatedPath && !this.entriesAtAbsolutePath(relocatedPath).some(existing => existing.id !== entry.id)) {
+								data = await this.enqueueRelocation(() => {
+									throwIfReadCancelled(signal)
+									return this.rebindConfiguration(entry, data, relocatedPath!)
+								})
 								throwIfReadCancelled(signal)
-								return this.rebindConfiguration(entry, data, relocatedPath!)
-							})
-							throwIfReadCancelled(signal)
-							currentEntry = this.scriptIndex.get(entry.id) ?? entry
-							relocationApplied = true
+								currentEntry = this.scriptIndex.get(entry.id) ?? entry
+								relocationApplied = true
+							}
 						}
 					}
+					if (skippedAmbiguousRelocation) continue
 					if (relocatedPath && this.entriesAtAbsolutePath(relocatedPath).some(existing => existing.id !== entry.id)) continue
+					const samePathTarget = !workspaceFolder && activeAbsolutePath
+						? activeAbsolutePath
+						: entry.metadata.path
+					if (!relocationApplied && (!originalAvailable || tombstonePathMismatch) && await pathExists(samePathTarget)) {
+						const storageNode = this.createFileNode(data, entry.metadata.path)
+						if (storageNode) {
+							const samePathCandidates = workspaceCandidates ?? await this.sourceCandidateIndex([samePathTarget], signal)
+							const verified = await verifySamePathSource(
+								storageNode,
+								scriptMetadata(data)?.fingerprint,
+								samePathTarget,
+								samePathCandidates,
+								entry.metadata.missingSince === undefined,
+								() => throwIfReadCancelled(signal),
+							)
+							if (verified) {
+								data = await this.enqueueRelocation(() => {
+									throwIfReadCancelled(signal)
+									return this.rebindConfiguration(entry, data, samePathTarget)
+								})
+								throwIfReadCancelled(signal)
+								currentEntry = this.scriptIndex.get(entry.id) ?? entry
+								relocationApplied = true
+							}
+						}
+					}
 					if (!relocationApplied && (tombstonePathMismatch
-						|| (!originalAvailable && await pathExists(entry.metadata.path)))) continue
-					const display = this.displayPath(currentEntry.metadata.path, activeUri ?? workspaceFolder?.uri)
+						|| (!originalAvailable && await pathExists(samePathTarget)))) continue
+					const displayPathSource = !workspaceFolder && activeAbsolutePath
+						? activeAbsolutePath
+						: currentEntry.metadata.path
+					const display = this.displayPath(displayPathSource, activeUri ?? workspaceFolder?.uri)
 					const fileNode = this.createFileNode(data, display)
 					if (fileNode) {
 						bookmarks.push(fileNode)

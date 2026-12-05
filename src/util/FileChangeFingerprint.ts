@@ -5,12 +5,13 @@
 import * as crypto from 'crypto'
 import * as fs from 'fs'
 import * as path from 'path'
+import { absolutePathKey } from './AbsolutePath'
 import { sha256Hex } from './Sha256'
 
 const DELETED_HASH = '<deleted>'
 
 function fileKey(filePath: string): string {
-	return path.resolve(filePath)
+	return absolutePathKey(filePath)
 }
 
 export function hashContent(content: string): string {
@@ -33,13 +34,21 @@ async function readContentHash(filePath: string): Promise<string> {
 class FileChangeFingerprintTracker {
 	private selfWrittenHashes = new Map<string, string>()
 	private knownFileHashes = new Map<string, string>()
+	private trackedPaths = new Map<string, string>()
+
+	private rememberPath(filePath: string): string {
+		const resolved = path.resolve(filePath)
+		const key = fileKey(resolved)
+		this.trackedPaths.set(key, resolved)
+		return key
+	}
 
 	rememberContent(filePath: string, content: string): void {
-		this.knownFileHashes.set(fileKey(filePath), hashContent(content))
+		this.knownFileHashes.set(this.rememberPath(filePath), hashContent(content))
 	}
 
 	async prepareWrite(filePath: string, content: string): Promise<{ contentHash: string, expectedDiskHash: string } | undefined> {
-		const key = fileKey(filePath)
+		const key = this.rememberPath(filePath)
 		const currentHash = await readContentHash(filePath)
 		const knownHash = this.knownFileHashes.get(key)
 		if ((knownHash === undefined && currentHash !== DELETED_HASH)
@@ -58,12 +67,12 @@ class FileChangeFingerprintTracker {
 
 	markWriteIntent(filePath: string, content: string): string {
 		const hash = hashContent(content)
-		this.selfWrittenHashes.set(fileKey(filePath), hash)
+		this.selfWrittenHashes.set(this.rememberPath(filePath), hash)
 		return hash
 	}
 
 	markWriteComplete(filePath: string, hash: string): void {
-		this.knownFileHashes.set(fileKey(filePath), hash)
+		this.knownFileHashes.set(this.rememberPath(filePath), hash)
 	}
 
 	markWriteFailed(filePath: string, hash: string): void {
@@ -72,11 +81,11 @@ class FileChangeFingerprintTracker {
 	}
 
 	markDeleteIntent(filePath: string): void {
-		this.selfWrittenHashes.set(fileKey(filePath), DELETED_HASH)
+		this.selfWrittenHashes.set(this.rememberPath(filePath), DELETED_HASH)
 	}
 
 	markDeleteComplete(filePath: string): void {
-		this.knownFileHashes.set(fileKey(filePath), DELETED_HASH)
+		this.knownFileHashes.set(this.rememberPath(filePath), DELETED_HASH)
 	}
 
 	markDeleteFailed(filePath: string): void {
@@ -101,12 +110,14 @@ class FileChangeFingerprintTracker {
 		for (const entry of await fs.promises.readdir(directory, { withFileTypes: true })) {
 			if (!entry.isFile() || !entry.name.endsWith('.json')) continue
 			const targetPath = path.join(directory, entry.name)
-			const key = fileKey(targetPath)
+			const key = this.rememberPath(targetPath)
 			this.knownFileHashes.set(key, await readContentHash(targetPath))
 		}
 		for (const key of this.knownFileHashes.keys()) {
-			if (key.startsWith(directoryKey) && !fs.existsSync(key)) {
+			const trackedPath = this.trackedPaths.get(key) ?? key
+			if (key.startsWith(directoryKey) && !fs.existsSync(trackedPath)) {
 				this.knownFileHashes.delete(key)
+				this.trackedPaths.delete(key)
 			}
 		}
 	}
@@ -119,31 +130,35 @@ class FileChangeFingerprintTracker {
 	}
 
 	async collectExternalChanges(directory: string): Promise<string[]> {
-
-		const currentFiles = new Set<string>()
+		const currentFiles = new Map<string, string>()
 		for (const entry of await fs.promises.readdir(directory, { withFileTypes: true })) {
 			if (entry.isFile() && entry.name.endsWith('.json')) {
-				currentFiles.add(fileKey(path.join(directory, entry.name)))
+				const targetPath = path.join(directory, entry.name)
+				currentFiles.set(this.rememberPath(targetPath), targetPath)
 			}
 		}
 
 		const directoryKey = `${fileKey(directory)}${path.sep}`
 		for (const key of this.knownFileHashes.keys()) {
-			if (key.startsWith(directoryKey) && key.endsWith('.json')) currentFiles.add(key)
+			if (key.startsWith(directoryKey) && key.endsWith('.json') && !currentFiles.has(key)) {
+				currentFiles.set(key, this.trackedPaths.get(key) ?? key)
+			}
 		}
 		for (const key of this.selfWrittenHashes.keys()) {
-			if (key.startsWith(directoryKey) && key.endsWith('.json')) currentFiles.add(key)
+			if (key.startsWith(directoryKey) && key.endsWith('.json') && !currentFiles.has(key)) {
+				currentFiles.set(key, this.trackedPaths.get(key) ?? key)
+			}
 		}
 
 		const changed: string[] = []
-		for (const targetPath of currentFiles) {
+		for (const targetPath of currentFiles.values()) {
 			if (await this.classifyFile(targetPath)) changed.push(path.basename(targetPath))
 		}
 		return changed
 	}
 
 	private async classifyFile(filePath: string): Promise<boolean> {
-		const key = fileKey(filePath)
+		const key = this.rememberPath(filePath)
 		const currentHash = await readContentHash(filePath)
 		const selfWrittenHash = this.selfWrittenHashes.get(key)
 		if (selfWrittenHash === currentHash) {

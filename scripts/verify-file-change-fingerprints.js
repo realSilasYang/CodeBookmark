@@ -28,7 +28,15 @@ async function main() {
     fs.writeFileSync(file, selfContent, 'utf8')
     fileChangeFingerprints.markWriteComplete(file, selfHash)
     assert.equal(await fileChangeFingerprints.hasExternalChange(folder, 'bookmarks.json'), false)
-    assert.equal(await fileChangeFingerprints.hasExternalChange(folder, 'bookmarks.json'), false)
+    if (process.platform === 'win32') {
+      const alternateCaseFile = file.replace(/^([a-z]):/i, (_, drive) =>
+        `${drive === drive.toLowerCase() ? drive.toUpperCase() : drive.toLowerCase()}:`)
+      const caseContent = '{"value":2,"case":"insensitive"}'
+      const caseHash = fileChangeFingerprints.markWriteIntent(alternateCaseFile, caseContent)
+      fs.writeFileSync(file, caseContent, 'utf8')
+      fileChangeFingerprints.markWriteComplete(alternateCaseFile, caseHash)
+      assert.equal(await fileChangeFingerprints.hasExternalChange(folder, 'bookmarks.json'), false)
+    }
 
 		fs.writeFileSync(file, '{"value":3,"external":true}', 'utf8')
     assert.equal(await fileChangeFingerprints.prepareWrite(file, '{"local":true}'), undefined)

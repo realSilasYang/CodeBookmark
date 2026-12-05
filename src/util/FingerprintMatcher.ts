@@ -25,7 +25,7 @@ function similarity(expected: string | undefined, actual: string | undefined): n
 	for (const token of leftTokens) {
 		if (rightTokens.has(token)) intersection++
 	}
-	return intersection / new Set([...leftTokens, ...rightTokens]).size
+	return intersection / (leftTokens.size + rightTokens.size - intersection)
 }
 
 export function getFingerprintContext(lines: readonly string[], line: number, content: string, endLine = line): FingerprintContext {

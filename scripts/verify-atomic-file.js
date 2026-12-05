@@ -17,7 +17,10 @@ async function main() {
   const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'codebookmark-atomic-'))
   try {
     const target = path.join(sandbox, 'nested', 'value.json')
-    assert.match(temporarySiblingPath(target), /\.\d+\.\d+\.tmp$/)
+    const firstTemp = temporarySiblingPath(target)
+    const secondTemp = temporarySiblingPath(target)
+    assert.match(firstTemp, /\.\d+\.\d+\.tmp$/)
+    assert.notEqual(firstTemp, secondTemp)
 
     await atomicWriteFile(target, '{"value":1}')
     assert.equal(fs.readFileSync(target, 'utf8'), '{"value":1}')

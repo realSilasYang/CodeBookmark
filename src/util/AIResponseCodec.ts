@@ -19,12 +19,8 @@ export function aiResponseContent(content: unknown): string {
 }
 
 export function aiErrorPreview(content: string): string {
-	const sanitized = [...content].map(character => {
-		const code = character.charCodeAt(0)
-		return code <= 8 || code === 11 || code === 12 || (code >= 14 && code <= 31) || code === 127
-			? ' '
-			: character
-	}).join('').trim()
+	// eslint-disable-next-line no-control-regex
+	const sanitized = content.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').trim()
 	return sanitized.length > MAX_ERROR_PREVIEW_LENGTH
 		? `${sanitized.slice(0, MAX_ERROR_PREVIEW_LENGTH)}…`
 		: sanitized
@@ -91,7 +87,10 @@ export function parseAIJsonReply(content: unknown, expectedOpening: '{' | '['): 
 	const start = text.indexOf(expectedOpening)
 	const closing = expectedOpening === '{' ? '}' : ']'
 	const end = text.lastIndexOf(closing)
-	if (start >= 0 && end > start) candidates.push(text.slice(start, end + 1))
+	if (start >= 0 && end > start) {
+		const sliced = text.slice(start, end + 1)
+		if (sliced !== text) candidates.push(sliced)
+	}
 
 	let lastError: unknown
 	for (const candidate of candidates) {

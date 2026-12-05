@@ -15,6 +15,26 @@ export function bookmarkPathKey(value: string): string {
 	return canonicalBookmarkPath(value)
 }
 
+export function sameStandaloneBookmarkPath(left: string, right: string): boolean {
+	const leftKey = bookmarkPathKey(left)
+	const rightKey = bookmarkPathKey(right)
+	if (leftKey === rightKey) return true
+	return process.platform === 'win32'
+		&& /^[a-z]:\//i.test(leftKey)
+		&& /^[a-z]:\//i.test(rightKey)
+		&& leftKey.toLowerCase() === rightKey.toLowerCase()
+}
+
+export function findBookmarkPathValue<T>(index: ReadonlyMap<string, T>, pathStr: string): T | undefined {
+	const lookupKey = bookmarkPathKey(pathStr)
+	const exact = index.get(lookupKey)
+	if (exact !== undefined) return exact
+	for (const [candidateKey, value] of index) {
+		if (sameStandaloneBookmarkPath(candidateKey, lookupKey)) return value
+	}
+	return undefined
+}
+
 export function isSameOrDescendantBookmarkPath(candidate: string, target: string): boolean {
 	const candidateKey = bookmarkPathKey(candidate)
 	const targetKey = bookmarkPathKey(target)

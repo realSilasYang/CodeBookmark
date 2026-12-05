@@ -38,6 +38,9 @@ describe('BookmarkCodec', () => {
     )
     assert.throws(() => parseBookmarkJSON({ ...fixture, collapsibleState: 3 }), /collapsible state/)
     assert.throws(() => parseBookmarkJSON({ ...fixture, params: '1,0,0,0' }), /position range/)
+    for (const malformedParams of [',,,', '0,,0,0', '0, 0,0,0', '1e2,0,100,0', '-1,0,0,0']) {
+      assert.throws(() => parseBookmarkJSON({ ...fixture, params: malformedParams }), /position is invalid/)
+    }
   })
 
   it('normalizes unsafe icon paths instead of persisting traversal', () => {

@@ -3,7 +3,7 @@
  * 缓存键同时包含目录与书签路径签名，文件变化或书签集合变化都会使旧结果自然失效。
  */
 import type { Bookmark } from '../models/Bookmark'
-import { normalizedAbsolutePath } from '../util/AbsolutePath'
+import { absolutePathKey } from '../util/AbsolutePath'
 
 interface CachedFolderPresence {
 	directory: string
@@ -48,7 +48,7 @@ export class AIFolderPresenceCache {
 		bookmarkSignature: string,
 		scan: () => AIFolderBookmarkPresence | Promise<AIFolderBookmarkPresence>,
 	): Promise<AIFolderBookmarkPresence> {
-		const directory = normalizedAbsolutePath(dirPath)
+		const directory = absolutePathKey(dirPath)
 		const sourceGeneration = this.sourceGeneration
 		const cached = this.cached
 		if (cached

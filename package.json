@@ -2,7 +2,7 @@
   "name": "codebookmark",
   "displayName": "%codebookmark.displayName%",
   "description": "%codebookmark.description%",
-  "version": "3.2.9",
+  "version": "3.2.10",
   "publisher": "realSilasYang",
   "author": "阳熙来",
   "private": true,
@@ -136,7 +136,7 @@
   },
   "overrides": {
     "@vscode/vsce": {
-      "minimatch": "11.0.9"
+      "minimatch": "11.0.10"
     }
   },
   "devDependencies": {

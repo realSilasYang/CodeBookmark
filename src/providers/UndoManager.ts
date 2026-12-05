@@ -5,7 +5,7 @@
 import * as vscode from 'vscode'
 import { Bookmark } from '../models/Bookmark'
 import { BookmarkSet } from '../models/BookmarkSet'
-import { ContextBookmark } from '../util/ContextValue'
+import { ContextBookmark, isFileContext } from '../util/ContextValue'
 import { Commands } from '../util/constants/Commands'
 import { logger } from '../util/Logger'
 import { canonicalBookmarkPath, isSameOrDescendantBookmarkPath, renamedBookmarkPath } from '../util/BookmarkPath'
@@ -269,10 +269,7 @@ export class UndoManager {
 		const restoreBookmark = (item: unknown, parent?: Bookmark): Bookmark => {
 			if (typeof item !== 'object' || item === null) throw new Error(localize("providers.UndoManager.undoStateContainsAnInvalidBookmark"))
 			const undoItem = item as UndoBookmarkData
-			const isFile = undoItem.undoContextValue === ContextBookmark.File
-				|| undoItem.undoContextValue === ContextBookmark.FileCustom
-				|| undoItem.undoContextValue === ContextBookmark.FilePinned
-				|| undoItem.undoContextValue === ContextBookmark.FilePinnedCustom
+			const isFile = isFileContext(undoItem.undoContextValue)
 			const bookmark = isFile
 				? new Bookmark({
 					id: undoItem.id,
@@ -281,6 +278,7 @@ export class UndoManager {
 					icon: undoItem.iconName,
 					contextValue: ContextBookmark.File,
 					collapsible: undoItem.collapsibleState,
+					isPinned: undoItem.pinned,
 					createdAt: undoItem.createdAt,
 					scriptId: undoItem.scriptId,
 					fileLabelCustomized: undoItem.fileLabelCustomized,

@@ -3,6 +3,7 @@
  * 请求结束时再次核对作用域；用户切换目录或工作区后，旧结果不会落入新的书签集合。
  */
 import { localize } from '../i18n/Localization'
+import { sameStorageScope } from '../util/AbsolutePath'
 
 interface AIBookmarkSnapshotValue {
 	toJSON(): unknown
@@ -42,7 +43,7 @@ export class AIWorkflowGuard {
 	}
 
 	assertStorageScope(scope: string): void {
-		if (this.port.currentStorageScope() !== scope) {
+		if (!sameStorageScope(this.port.currentStorageScope(), scope)) {
 			throw new AIStorageScopeChangedError()
 		}
 	}

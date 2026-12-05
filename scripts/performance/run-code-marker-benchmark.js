@@ -30,6 +30,7 @@ async function runOnce(root, vscodeExecutablePath, runNumber) {
   await fs.mkdir(extensionsPath, { recursive: true })
   await fs.writeFile(path.join(userDataPath, 'User', 'settings.json'), JSON.stringify({
     'git.enabled': false,
+    'jsts-chat-features.skills.enabled': false,
     'codebookmark.globalStoragePath': storagePath,
   }), 'utf8')
   try {
@@ -52,6 +53,10 @@ async function runOnce(root, vscodeExecutablePath, runNumber) {
           `--user-data-dir=${userDataPath}`,
           `--extensions-dir=${extensionsPath}`,
           '--disable-extensions',
+          '--disable-extension=vscode.git',
+          '--disable-extension=vscode.git-base',
+          '--disable-extension=ms-vscode.jsts-chat-features',
+          '--disable-extension=TypeScriptTeam.jsts-chat-features',
           '--disable-workspace-trust',
           '--skip-release-notes',
           '--skip-welcome',

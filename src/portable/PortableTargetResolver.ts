@@ -9,7 +9,8 @@ import type { PortableScript, PortableScriptIndexEntry } from './PortablePackage
 import { fingerprintPortableSource, normalizePortableSourceText } from './PortableSourceFingerprint'
 
 const EXCLUDED_DIRECTORY_NAMES = new Set([
-	'.git', '.hg', '.svn', 'node_modules', 'out', 'dist', 'build', 'coverage', '.next', '.cache',
+	'.git', '.hg', '.svn', '.history', '.venv', '.vscode-test',
+	'node_modules', 'out', 'dist', 'build', 'coverage', '.next', '.cache',
 ])
 const MAX_DISCOVERY_ENTRIES = 50_000
 const MAX_DISCOVERY_CANDIDATES = 64
@@ -120,19 +121,21 @@ export async function resolvePortableScriptTarget(
 		return { kind: 'relative-path', targetAbsolutePath: relativeWinner.absolutePath, candidates: [relativeWinner.absolutePath] }
 	}
 
-	const fingerprints: Array<{ candidate: PortableTargetCandidate, fingerprint: Awaited<ReturnType<typeof fingerprintPortableSource>> }> = []
-	for (const candidate of available) {
-		fingerprints.push({ candidate, fingerprint: await fingerprintPortableSource(candidate.absolutePath) })
-	}
-	const rawMatches = portable.fingerprint?.sha256
-		? fingerprints.filter(item => item.fingerprint?.sha256 === portable.fingerprint?.sha256) : []
-	if (rawMatches.length === 1) {
-		return { kind: 'content', targetAbsolutePath: rawMatches[0].candidate.absolutePath, candidates: [rawMatches[0].candidate.absolutePath] }
-	}
-	const normalizedMatches = portable.fingerprint?.normalizedSha256
-		? fingerprints.filter(item => item.fingerprint?.normalizedSha256 === portable.fingerprint?.normalizedSha256) : []
-	if (normalizedMatches.length === 1) {
-		return { kind: 'normalized-content', targetAbsolutePath: normalizedMatches[0].candidate.absolutePath, candidates: [normalizedMatches[0].candidate.absolutePath] }
+	if (portable.fingerprint?.sha256 || portable.fingerprint?.normalizedSha256) {
+		const fingerprints: Array<{ candidate: PortableTargetCandidate, fingerprint: Awaited<ReturnType<typeof fingerprintPortableSource>> }> = []
+		for (const candidate of available) {
+			fingerprints.push({ candidate, fingerprint: await fingerprintPortableSource(candidate.absolutePath) })
+		}
+		const rawMatches = portable.fingerprint?.sha256
+			? fingerprints.filter(item => item.fingerprint?.sha256 === portable.fingerprint?.sha256) : []
+		if (rawMatches.length === 1) {
+			return { kind: 'content', targetAbsolutePath: rawMatches[0].candidate.absolutePath, candidates: [rawMatches[0].candidate.absolutePath] }
+		}
+		const normalizedMatches = portable.fingerprint?.normalizedSha256
+			? fingerprints.filter(item => item.fingerprint?.normalizedSha256 === portable.fingerprint?.normalizedSha256) : []
+		if (normalizedMatches.length === 1) {
+			return { kind: 'normalized-content', targetAbsolutePath: normalizedMatches[0].candidate.absolutePath, candidates: [normalizedMatches[0].candidate.absolutePath] }
+		}
 	}
 
 	const anchors = [...collectAnchors(portable.bookmarks)]

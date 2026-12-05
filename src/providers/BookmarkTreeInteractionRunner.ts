@@ -5,7 +5,7 @@
 import * as vscode from 'vscode'
 import { localize } from '../i18n/Localization'
 import { errorMessage } from '../util/ErrorMessage'
-import type { Bookmark } from '../models/Bookmark'
+import { bookmarkLabelText, type Bookmark } from '../models/Bookmark'
 import { BookmarkSet } from '../models/BookmarkSet'
 import { SortModeBookmark, type BookmarkSortPreference } from '../models/ViewMode'
 import { Commands } from '../util/constants/Commands'
@@ -201,7 +201,7 @@ export async function runSearchBookmarksInActiveFile(port: BookmarkTreeInteracti
 	}
 
 	const items: (vscode.QuickPickItem & { bookmark: Bookmark })[] = bookmarks.map(bookmark => ({
-		label: `$(bookmark) ${bookmark.label}`,
+		label: `$(bookmark) ${bookmarkLabelText(bookmark.label)}`,
 		description: localize("providers.BookmarkTreeInteractionRunner.line", { line: bookmark.start.line + 1 }),
 		detail: bookmark.content,
 		bookmark,

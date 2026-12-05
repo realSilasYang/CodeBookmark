@@ -6,7 +6,7 @@ import fs = require('fs')
 import { localize } from '../i18n/Localization'
 import { aiContentByteLength } from './AIRequestPolicy'
 import { AIService } from './AIService'
-import { normalizedAbsolutePath } from './AbsolutePath'
+import { absolutePathKey } from './AbsolutePath'
 
 interface AISourceDocument {
 	readonly uri: { fsPath: string }
@@ -68,7 +68,7 @@ export function assertAIDocumentSnapshot(
 	sourcePath: string,
 ): void {
 	if (document.version !== version || document.getText() !== content
-		|| normalizedAbsolutePath(document.uri.fsPath) !== normalizedAbsolutePath(sourcePath)
+		|| absolutePathKey(document.uri.fsPath) !== absolutePathKey(sourcePath)
 		|| !fs.existsSync(sourcePath)) {
 		throw new Error(localize("util.AISourceSnapshot.theSourceFileChangedDuringAiAnalysisRunThe"))
 	}

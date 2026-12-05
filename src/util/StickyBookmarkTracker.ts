@@ -31,15 +31,27 @@ function fingerprintText(content: string): string {
 	return content.trim().replace(/\r\n/g, '\n')
 }
 
+const SECTION_DECORATION = /([=~*_#-])\1{2,}/u
+const WORD_CHAR = /[\p{L}\p{N}_$]/u
+const MEANINGFUL_CHAR = /[\p{L}\p{N}_]/gu
+
+function hasAtLeastMeaningfulChars(text: string | undefined, minimum: number): boolean {
+	if (!text || text.length < minimum) return false
+	MEANINGFUL_CHAR.lastIndex = 0
+	let count = 0
+	while (MEANINGFUL_CHAR.exec(text) !== null) {
+		if (++count >= minimum) return true
+	}
+	return false
+}
+
 function meaningful(text: string | undefined): boolean {
-	return (text?.match(/[\p{L}\p{N}_]/gu)?.length ?? 0) >= 4
+	return hasAtLeastMeaningfulChars(text, 4)
 }
 
 function distinctive(text: string): boolean {
-	return (text.match(/[\p{L}\p{N}_]/gu)?.length ?? 0) >= 12
+	return hasAtLeastMeaningfulChars(text, 12)
 }
-
-const SECTION_DECORATION = /([=~*_#-])\1{2,}/u
 
 function matchesSectionContext(content: string, before: string, after: string): boolean {
 	if (!meaningful(content)) return false
@@ -52,18 +64,30 @@ function matchesSectionContext(content: string, before: string, after: string): 
 }
 
 class Snapshot {
-	readonly lines: string[]
+	readonly lines: string[] = []
 	readonly reconciled = new WeakSet<Bookmark>()
 	private readonly eol: string
 	private readonly lineStarts: number[] = [0]
 	private readonly matches = new Map<string, Span[]>()
 
 	constructor(readonly version: number, readonly text: string) {
-		this.lines = text.split(/\r\n|\r|\n/)
-		this.eol = text.match(/\r\n|\r|\n/)?.[0] ?? '\n'
-		for (const lineBreak of text.matchAll(/\r\n|\r|\n/g)) {
-			this.lineStarts.push(lineBreak.index + lineBreak[0].length)
+		let detectedEol = ''
+		let lineStart = 0
+		for (let index = 0; index < text.length; index++) {
+			const code = text.charCodeAt(index)
+			if (code !== 10 && code !== 13) continue
+			this.lines.push(text.slice(lineStart, index))
+			if (code === 13 && text.charCodeAt(index + 1) === 10) {
+				if (!detectedEol) detectedEol = '\r\n'
+				index++
+			} else if (!detectedEol) {
+				detectedEol = code === 13 ? '\r' : '\n'
+			}
+			lineStart = index + 1
+			this.lineStarts.push(lineStart)
 		}
+		this.lines.push(text.slice(lineStart))
+		this.eol = detectedEol || '\n'
 	}
 
 	offset(point: Point): number | undefined {
@@ -107,11 +131,12 @@ class Snapshot {
 			}
 		} else {
 			const needle = content.replace(/\n/g, this.eol)
+			const startsWithWord = WORD_CHAR.test(needle[0])
+			const endsWithWord = WORD_CHAR.test(needle[needle.length - 1])
 			for (let start = this.text.indexOf(needle); start >= 0; start = this.text.indexOf(needle, start + 1)) {
 				const end = start + needle.length
-				const word = /[\p{L}\p{N}_$]/u
-				if (word.test(needle[0]) && word.test(this.text[start - 1] ?? '')) continue
-				if (word.test(needle[needle.length - 1]) && word.test(this.text[end] ?? '')) continue
+				if (startsWithWord && WORD_CHAR.test(this.text[start - 1] ?? '')) continue
+				if (endsWithWord && WORD_CHAR.test(this.text[end] ?? '')) continue
 				spans.push({ start, end })
 			}
 		}

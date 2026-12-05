@@ -9,6 +9,7 @@ import { captureWorkspaceLayout } from '../models/BookmarkOwnership'
 import { workspaceLayoutStructuralIdentity, type WorkspaceLayout } from '../models/WorkspaceLayout'
 import type { PreparedBookmarkView } from './BookmarkViewPreparation'
 import { isFileNotFoundError } from '../util/FileSystem'
+import { sameStorageScope } from '../util/AbsolutePath'
 
 interface WorkspaceLayoutPersistenceIO {
 	writeJson(filePath: string, value: unknown): Promise<boolean>
@@ -122,11 +123,11 @@ export async function persistGeneratedWorkspaceExpansion(
 	flushPendingSaves: () => Promise<void>,
 	port: WorkspaceExpansionCommitPort,
 ): Promise<void> {
-	if (currentStorageScope() !== expectedStorageScope || !expectedStorageScope.startsWith('workspace:')) return
+	if (!sameStorageScope(currentStorageScope(), expectedStorageScope) || !expectedStorageScope.startsWith('workspace:')) return
 	await queue.run(async () => {
-		if (currentStorageScope() !== expectedStorageScope) return
+		if (!sameStorageScope(currentStorageScope(), expectedStorageScope)) return
 		await flushPendingSaves()
-		if (currentStorageScope() !== expectedStorageScope) return
+		if (!sameStorageScope(currentStorageScope(), expectedStorageScope)) return
 		await commitWorkspaceExpansionState(port)
 	})
 }

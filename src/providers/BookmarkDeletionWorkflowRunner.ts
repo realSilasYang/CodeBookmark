@@ -105,14 +105,15 @@ function preserveProtectedMarkers(targets: readonly Bookmark[], port: BookmarkDe
 	const bookmarks = port.bookmarks()
 	const promote = (bookmark: Bookmark, fallbackParent: Bookmark | undefined): void => {
 		for (const child of [...bookmark.subs.values]) {
+			promote(child, fallbackParent)
 			if (child.isCodeMarker) {
 				bookmark.subs.fastDelete(child)
+				child.subs.clear()
 				child.parent = fallbackParent
 				if (fallbackParent) fallbackParent.subs.add(child)
 				else bookmarks.add(child)
-				continue
+				child.refreshDisplayProps?.()
 			}
-			promote(child, fallbackParent)
 		}
 	}
 	for (const target of targets) {
@@ -122,9 +123,12 @@ function preserveProtectedMarkers(targets: readonly Bookmark[], port: BookmarkDe
 			container.fastDelete(target)
 			target.parent = parent
 			container.add(target)
+			target.refreshDisplayProps?.()
+			parent?.refreshDisplayProps?.()
 			continue
 		}
 		promote(target, parent)
+		parent?.refreshDisplayProps?.()
 	}
 }
 
@@ -160,12 +164,16 @@ export async function runDeleteBookmarks(
 		const confirmed = await confirmDeletion(targets)
 		if (!confirmed) return
 		confirmMode = confirmed
+		const refreshedTargets = targets
+			.map(target => port.findBookmark(target))
+			.filter((target): target is Bookmark => target !== undefined && !target.isCodeMarker)
+		targets = refreshedTargets.filter(target =>
+			!target.isChildOf(new BookmarkSet(refreshedTargets.filter(other => other !== target))),
+		)
+		if (targets.length === 0) return
 	}
 
 	let hasChanges = false
-	const deletedSummary = confirmMode === 'keepChildren'
-		? summarizeBookmarks(targets)
-		: summarizeBookmarkTrees(targets)
 	const changedPaths = targets.map(target => port.absoluteBookmarkPath(target.path))
 	port.saveUndoState('deleteBookmarks')
 	if (confirmMode === 'delete') {
@@ -176,6 +184,9 @@ export async function runDeleteBookmarks(
 		}
 		hideFileNodes(targets, port)
 	}
+	const deletedSummary = confirmMode === 'keepChildren'
+		? summarizeBookmarks(targets)
+		: summarizeBookmarkTrees(targets)
 	for (const target of targets) {
 		if (target.subs.size > 0 && confirmMode === 'keepChildren') {
 			if (target.isFile && target.scriptId) port.hideFileNode(target.scriptId)

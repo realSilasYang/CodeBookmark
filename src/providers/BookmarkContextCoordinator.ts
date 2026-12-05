@@ -3,6 +3,7 @@
  * 异步扫描带版本号；较早请求即使后返回，也不能覆盖用户已经切换后的新上下文。
  */
 import * as path from 'path'
+import { absolutePathKey } from '../util/AbsolutePath'
 import { Commands } from '../util/constants/Commands'
 import type { AIFolderBookmarkPresence } from './AIFolderPresenceCache'
 
@@ -167,7 +168,7 @@ export class BookmarkContextCoordinator<Uri> {
 				: undefined
 		const aiAnalysisAvailable = activeFileAvailable || folderDirectory !== undefined
 		const activeFileHasBookmark = scopedFileUri ? port.hasBookmarksForUri(scopedFileUri) : false
-		const folderContextUri = folderDirectory ? path.resolve(folderDirectory) : undefined
+		const folderContextUri = folderDirectory ? absolutePathKey(folderDirectory) : undefined
 		const contextUpdates = [
 			this.setContextValue(Commands.varHasBookmark, port.currentBookmarkCount() > 0, port),
 			this.setContextValue(Commands.varActiveFileAvailable, activeFileAvailable, port),
@@ -184,7 +185,7 @@ export class BookmarkContextCoordinator<Uri> {
 	}
 
 	private queueAIFolderPresenceContext(directory: string | undefined, port: BookmarkContextPort<Uri>): void {
-		const expectedUri = directory ? path.resolve(directory) : undefined
+		const expectedUri = directory ? absolutePathKey(directory) : undefined
 		const update = this.aiFolderUpdatePromise
 			.catch(error => port.reportFailure('previous-ai-folder', error))
 			.then(async () => {
@@ -207,7 +208,7 @@ export class BookmarkContextCoordinator<Uri> {
 					: activeFileUri === undefined
 						? port.workspaceFolderDirectory()
 						: undefined
-				const currentUri = currentDirectory ? path.resolve(currentDirectory) : undefined
+				const currentUri = currentDirectory ? absolutePathKey(currentDirectory) : undefined
 				if (currentUri !== expectedUri) return
 				await Promise.all([
 					this.setContextValue(

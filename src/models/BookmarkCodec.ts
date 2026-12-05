@@ -87,7 +87,7 @@ export function parseBookmarkJSON(
 
 	if (typeof data.params !== 'string') throw new Error(localize("models.BookmarkCodec.bookmarkPositionIsRequired"))
 	const rawParams = data.params.split(',')
-	if (rawParams.length !== 4 || rawParams.some(value => !Number.isInteger(Number(value)) || Number(value) < 0)) {
+	if (rawParams.length !== 4 || rawParams.some(value => !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))) {
 		throw new Error(localize("models.BookmarkCodec.bookmarkPositionIsInvalid"))
 	}
 	const startLine = Number(rawParams[0])

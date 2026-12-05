@@ -81,6 +81,20 @@ assert.equal(bookmarks.values[0].subs.values[0].parent, bookmarks.values[0])
 assert.deepEqual(manager.redo(bookmarks), { action: 'modifyBookmarks', workspaceOrder: null, workspaceLayout: null })
 assert.equal(bookmarks.size, 0)
 manager.clear()
+
+const pinnedFileContainer = new Bookmark({
+  id: 'file_pinned_restore',
+  path: 'src/pinned-file.ts',
+  contextValue: ContextBookmark.File,
+  isPinned: true,
+})
+const pinnedFileTree = new BookmarkSet([pinnedFileContainer])
+manager.saveState(pinnedFileTree, 'setBookmarkContainer')
+pinnedFileTree.clear()
+manager.undo(pinnedFileTree)
+assert.equal(pinnedFileTree.values[0].isPinned, true)
+assert.equal(pinnedFileTree.values[0].contextValue, ContextBookmark.FilePinned)
+manager.clear()
 assert.equal(manager.canUndo(), false)
 assert.equal(manager.canRedo(), false)
 localization.initializeLocalization('en')

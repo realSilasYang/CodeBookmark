@@ -25,42 +25,72 @@ export interface CodeMarkerSourceReaderPort<Document, Uri> {
 	openFile(filePath: string): Promise<CodeMarkerSourceFile>
 }
 
-const CODE_MARKER_KEYWORDS = [
-	[0x54, 0x4f, 0x44, 0x4f], // 关键字 TODO 的 ASCII 字节
-	[0x46, 0x49, 0x58, 0x4d, 0x45], // 关键字 FIXME 的 ASCII 字节
-	[0x42, 0x55, 0x47], // 关键字 BUG 的 ASCII 字节
-] as const
-
 function asciiUpper(value: number): number {
 	return value >= 0x61 && value <= 0x7a ? value - 0x20 : value
 }
 
 class CodeMarkerKeywordStreamMatcher {
-	private readonly header: number[] = []
-	private readonly recent: number[] = []
+	private h0 = -1
+	private h1 = -1
+	private headerLength = 0
+	// 使用定长标量滑窗保存最近五个大写码元，避免逐字节数组分配与移位。
+	private r0 = -1
+	private r1 = -1
+	private r2 = -1
+	private r3 = -1
+	private r4 = -1
 	private encoding: 'bytes' | 'utf16le' | 'utf16be' | undefined
-	private pendingUtf16Byte: number | undefined
+	private pendingUtf16Byte = -1
 	private matched = false
 
 	write(bytes: Uint8Array): void {
 		if (this.matched) return
 		let index = 0
-		while (!this.encoding && index < bytes.length && this.header.length < 2) this.header.push(bytes[index++])
-		if (!this.encoding && this.header.length === 2) this.initializeEncoding()
+		while (!this.encoding && index < bytes.length && this.headerLength < 2) {
+			if (this.headerLength === 0) this.h0 = bytes[index++]
+			else this.h1 = bytes[index++]
+			this.headerLength++
+		}
+		if (!this.encoding && this.headerLength === 2) this.initializeEncoding()
 		if (!this.encoding) return
 		if (this.encoding === 'bytes') {
-			for (; index < bytes.length && !this.matched; index++) this.pushUnit(bytes[index])
+			let r0 = this.r0
+			let r1 = this.r1
+			let r2 = this.r2
+			let r3 = this.r3
+			let r4 = this.r4
+			for (; index < bytes.length; index++) {
+				const value = bytes[index]
+				const upper = value >= 0x61 && value <= 0x7a ? value - 0x20 : value
+				r0 = r1
+				r1 = r2
+				r2 = r3
+				r3 = r4
+				r4 = upper
+				if (upper === 0x4f) {
+					if (r1 === 0x54 && r2 === 0x4f && r3 === 0x44) { this.matched = true; break }
+				} else if (upper === 0x47) {
+					if (r2 === 0x42 && r3 === 0x55) { this.matched = true; break }
+				} else if (upper === 0x45) {
+					if (r0 === 0x46 && r1 === 0x49 && r2 === 0x58 && r3 === 0x4d) { this.matched = true; break }
+				}
+			}
+			this.r0 = r0
+			this.r1 = r1
+			this.r2 = r2
+			this.r3 = r3
+			this.r4 = r4
 			return
 		}
 		for (; index < bytes.length && !this.matched; index++) {
-			if (this.pendingUtf16Byte === undefined) {
+			if (this.pendingUtf16Byte < 0) {
 				this.pendingUtf16Byte = bytes[index]
 				continue
 			}
 			const unit = this.encoding === 'utf16le'
 				? this.pendingUtf16Byte | (bytes[index] << 8)
 				: (this.pendingUtf16Byte << 8) | bytes[index]
-			this.pendingUtf16Byte = undefined
+			this.pendingUtf16Byte = -1
 			this.pushUnit(unit)
 		}
 	}
@@ -68,25 +98,36 @@ class CodeMarkerKeywordStreamMatcher {
 	finish(): boolean {
 		if (!this.encoding) {
 			this.encoding = 'bytes'
-			for (const value of this.header) this.pushUnit(value)
+			if (this.headerLength >= 1) this.pushUnit(this.h0)
+			if (this.headerLength >= 2) this.pushUnit(this.h1)
 		}
 		return this.matched
 	}
 
 	private initializeEncoding(): void {
-		if (this.header[0] === 0xff && this.header[1] === 0xfe) this.encoding = 'utf16le'
-		else if (this.header[0] === 0xfe && this.header[1] === 0xff) this.encoding = 'utf16be'
+		if (this.h0 === 0xff && this.h1 === 0xfe) this.encoding = 'utf16le'
+		else if (this.h0 === 0xfe && this.h1 === 0xff) this.encoding = 'utf16be'
 		else {
 			this.encoding = 'bytes'
-			for (const value of this.header) this.pushUnit(value)
+			this.pushUnit(this.h0)
+			this.pushUnit(this.h1)
 		}
 	}
 
 	private pushUnit(value: number): void {
-		this.recent.push(asciiUpper(value))
-		if (this.recent.length > 5) this.recent.shift()
-		this.matched = CODE_MARKER_KEYWORDS.some(keyword => keyword.length <= this.recent.length
-			&& keyword.every((expected, offset) => this.recent[this.recent.length - keyword.length + offset] === expected))
+		const upper = asciiUpper(value)
+		this.r0 = this.r1
+		this.r1 = this.r2
+		this.r2 = this.r3
+		this.r3 = this.r4
+		this.r4 = upper
+		if (upper === 0x4f) {
+			if (this.r1 === 0x54 && this.r2 === 0x4f && this.r3 === 0x44) this.matched = true
+		} else if (upper === 0x47) {
+			if (this.r2 === 0x42 && this.r3 === 0x55) this.matched = true
+		} else if (upper === 0x45) {
+			if (this.r0 === 0x46 && this.r1 === 0x49 && this.r2 === 0x58 && this.r3 === 0x4d) this.matched = true
+		}
 	}
 }
 

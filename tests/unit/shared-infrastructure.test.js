@@ -71,6 +71,11 @@ describe('shared infrastructure', () => {
       const { activeFileUri, findOpenFileDocument, textDocumentLines } = require(modulePath)
       assert.deepEqual(textDocumentLines(fileDocument), ['first', 'second'])
       assert.equal(findOpenFileDocument(target), fileDocument)
+      if (process.platform === 'win32') {
+        const alternateCaseTarget = target.replace(/^([a-z]):/i, (_, drive) =>
+          `${drive === drive.toLowerCase() ? drive.toUpperCase() : drive.toLowerCase()}:`)
+        assert.equal(findOpenFileDocument(alternateCaseTarget), fileDocument)
+      }
       assert.equal(findOpenFileDocument(path.resolve('src/missing.ts')), undefined)
       assert.equal(activeFileUri(), fileDocument.uri)
       vscodeMock.window.activeTextEditor = { document: virtualDocument }

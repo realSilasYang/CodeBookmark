@@ -126,7 +126,7 @@ function exportTargetSummary(target: FileExportTarget): BookmarkLevelSummary {
 }
 
 function markdownText(value: string): string {
-	return value.replace(/\\/g, '\\\\').replace(/([\\`*_[\]#])/g, '\\$1').replace(/\r?\n/g, ' ')
+	return value.replace(/([\\`*_[\]#])/g, '\\$1').replace(/\r?\n/g, ' ')
 }
 
 function inlineCode(value: string): string {
@@ -402,6 +402,7 @@ export function registerExportCommand(context: vscode.ExtensionContext, provider
 	}
 
 	const exportReadable = (format: ReadableExportFormat) => async (): Promise<void> => {
+		await provider.flushPendingSaves?.(true)
 		const groups = getGroups()
 		if (!groups) return
 		const target = await chooseSavePath(format)
@@ -461,6 +462,7 @@ export function registerExportCommand(context: vscode.ExtensionContext, provider
 			void vscode.window.showInformationMessage(localize("commands.exportCommand.openAnyLocalFileInTheCurrentFolderBefore"))
 			return
 		}
+		await provider.flushPendingSaves?.(true)
 		const currentFolder = path.dirname(activeUri.fsPath)
 		const targets = fileExportTargets(provider.codeBookmarks, activeUri)
 			.filter(target => isSameOrDescendantAbsolutePath(target.absolutePath, currentFolder))

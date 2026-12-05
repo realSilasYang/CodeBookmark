@@ -13,7 +13,7 @@ import { createBookmarkId, createScriptId } from '../util/ScriptIdentity'
 
 import { BookmarkSet } from '../models/BookmarkSet'
 import path = require('path')
-import { ContextBookmark } from '../util/ContextValue'
+import { ContextBookmark, isFileContext } from '../util/ContextValue'
 import {
 	CODE_MARKER_ICON,
 	type CodeMarkerMetadata,
@@ -92,8 +92,8 @@ export class Bookmark extends vscode.TreeItem {
 	}) {
 		const collapsible = Bookmark._handleCollapsible(param)
 		const labelText = bookmarkLabelText(param?.label).trim().replace(/\s+/g, ' ').slice(0, 1000)
-		if (param?.contextValue === ContextBookmark.File) {
-			const filePath = param.path ?? ''
+		if (isFileContext(param?.contextValue)) {
+			const filePath = param?.path ?? ''
 			super(labelText || path.basename(filePath), collapsible)
 		} else if (param?.contextValue === ContextBookmark.BookmarkInvalid) {
 			const label = Helper.formatLabelSpacing(labelText)
@@ -139,20 +139,20 @@ export class Bookmark extends vscode.TreeItem {
 			collapsible = vscode.TreeItemCollapsibleState.None
 		} else if (param?.collapsible) {
 			collapsible = param?.collapsible
-		} else if (param?.subs?.size ?? 0 > 0) {
+		} else if ((param?.subs?.size ?? 0) > 0) {
 			collapsible = vscode.TreeItemCollapsibleState.Collapsed
 		}
 		return collapsible
 	}
 
 	get level(): number {
-		if (this.contextValue === ContextBookmark.File) {
+		if (this.isFile) {
 			return 0;
 		}
 		let lvl = 1;
 		let curr = this.parent;
 		while (curr) {
-			if (curr.contextValue !== ContextBookmark.File) {
+			if (!curr.isFile) {
 				lvl++;
 			}
 			curr = curr.parent;
@@ -200,10 +200,9 @@ export class Bookmark extends vscode.TreeItem {
 			codeMarker: this.codeMarker,
 		}
 	}
-	private static fromParsedJSON(data: ParsedBookmark): Bookmark {
+	private static fromParsedJSON(data: ParsedBookmark, parentNode?: Bookmark): Bookmark {
 		const subs = new BookmarkSet()
-		for (const child of data.subs) subs.add(this.fromParsedJSON(child))
-		const parent = new Bookmark({
+		const bookmark = new Bookmark({
 			id: data.id,
 			label: data.label,
 			path: data.path,
@@ -212,7 +211,7 @@ export class Bookmark extends vscode.TreeItem {
 			contextAfter: data.contextAfter,
 			collapsible: data.collapsibleState as vscode.TreeItemCollapsibleState,
 			icon: data.iconName,
-			subs,
+			parent: parentNode,
 			start: new CursorIndex(data.startLine, data.startColumn),
 			end: new CursorIndex(data.endLine, data.endColumn),
 			isInvalid: data.isInvalid,
@@ -220,9 +219,17 @@ export class Bookmark extends vscode.TreeItem {
 			createdAt: data.createdAt,
 			codeMarker: data.codeMarker,
 		})
-		for (const child of subs) child.parent = parent
-		parent.subs = subs
-		return parent
+		if (data.subs.length > 0) {
+			for (const child of data.subs) subs.add(this.fromParsedJSON(child, bookmark))
+			bookmark.subs = subs
+			bookmark.collapsibleState = Bookmark._handleCollapsible({
+				isPinned: data.pinned,
+				subs,
+				collapsible: data.collapsibleState as vscode.TreeItemCollapsibleState,
+			})
+			bookmark.refreshDisplayProps()
+		}
+		return bookmark
 	}
 
 	public static fromJSON(data: unknown, depth = 0, state: BookmarkParseState = { count: 0 }): Bookmark {
@@ -265,7 +272,7 @@ export class Bookmark extends vscode.TreeItem {
 	}
 
 	get isFile(): boolean {
-		return this.contextValue === ContextBookmark.File
+		return isFileContext(this.contextValue)
 	}
 
 	get treeDepth(): number {

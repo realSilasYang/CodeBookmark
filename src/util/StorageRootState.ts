@@ -3,9 +3,10 @@
  * 更新根目录会递增版本，即使路径后来切回原值，旧请求也不能误认为仍然有效。
  */
 import * as path from 'path'
+import { absolutePathKey } from './AbsolutePath'
 
 function pathKey(value: string): string {
-	return path.resolve(value)
+	return absolutePathKey(value)
 }
 
 class StorageRootState {

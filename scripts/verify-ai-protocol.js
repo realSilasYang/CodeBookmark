@@ -24,6 +24,7 @@ const {
   isAIAuthenticationError,
   isAIRateLimitError,
 } = require('../out/util/AIService')
+const { UserCancelledError } = require('../out/i18n/Localization')
 const { repairJsonStringEscapes } = require('../out/util/AIResponseCodec')
 const { ExtensionConfig } = require('../out/config/ExtensionConfig')
 restoreModules()
@@ -146,6 +147,14 @@ async function main() {
   assert.equal(
     repairJsonStringEscapes(String.raw`{"value":"regex \d+ \w+ \\. \\("}`),
     String.raw`{"value":"regex \\d+ \\w+ \\. \\("}`
+  )
+  const preCancelledToken = {
+    isCancellationRequested: true,
+    onCancellationRequested: () => ({ dispose() {} }),
+  }
+  await assert.rejects(
+    AIService.sendRequest([{ role: 'user', content: 'cancelled before write' }], undefined, preCancelledToken),
+    error => error instanceof UserCancelledError,
   )
 }
 

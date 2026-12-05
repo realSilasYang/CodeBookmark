@@ -89,7 +89,8 @@ export class ExtensionConfig {
 		const successfulAddress = address.trim()
 		if (!successfulAddress || successfulAddress === this.aiAddress) return false
 
-		const configuration = vscode.workspace.getConfiguration('codebookmark.AI')
+		const scopeUri = vscode.window.activeTextEditor?.document.uri ?? vscode.workspace.workspaceFolders?.[0]?.uri
+		const configuration = vscode.workspace.getConfiguration('codebookmark.AI', scopeUri)
 		const inspection = configuration.inspect<string>('address')
 		const target = inspection?.workspaceFolderValue !== undefined
 			? vscode.ConfigurationTarget.WorkspaceFolder

@@ -9,6 +9,8 @@ const path = require('node:path')
 const { afterEach, describe, it } = require('node:test')
 
 const { createPortableArchive, readPortableArchive } = require('../../out/portable/PortableArchive')
+const { decodePortableScript } = require('../../out/portable/PortablePackage')
+const { MAX_BOOKMARK_NODES } = require('../../out/models/BookmarkCodec')
 const { mergePortableBookmarks } = require('../../out/portable/PortableMerge')
 const { fingerprintPortableSource } = require('../../out/portable/PortableSourceFingerprint')
 const { resolvePortableScriptTarget } = require('../../out/portable/PortableTargetResolver')
@@ -81,6 +83,13 @@ describe('portable archive', () => {
   it('rejects duplicate identities anywhere in a nested bookmark tree', async () => {
     const duplicate = bookmark(ROOT_ID, 'Root', [bookmark(ROOT_ID, 'Duplicate')])
     await assert.rejects(readPortableArchive(archiveFor(portable([duplicate]))), /duplicate bookmark identities/i)
+  })
+
+  it('enforces the total bookmark node limit across sibling trees', () => {
+    const oversized = Array.from({ length: MAX_BOOKMARK_NODES + 1 }, (_, index) =>
+      bookmark(`20000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`, `Item ${index}`),
+    )
+    assert.throws(() => decodePortableScript(portable(oversized), SCRIPT_ID), /10000|超过/)
   })
 
   it('detects a damaged package entry by its digest', async () => {
@@ -168,6 +177,27 @@ describe('portable bookmark merge', () => {
     assert.equal(result.bookmarks.length, 2)
     assert.deepEqual(result.bookmarks.map(item => item.label), ['Local edit', 'Remote edit'])
     assert.notEqual(result.bookmarks[0].id, result.bookmarks[1].id)
+
+    const thirdId = '20000000-0000-4000-8000-000000000003'
+    const mixedBase = portable([bookmark(ROOT_ID, 'Unchanged local'), bookmark(CHILD_ID, 'Conflict base')])
+    const mixedLocal = [bookmark(ROOT_ID, 'Unchanged local'), bookmark(CHILD_ID, 'Conflict local')]
+    const mixedIncoming = portable([
+      bookmark(ROOT_ID, 'Updated remote', [bookmark(thirdId, 'Added child')]),
+      bookmark(CHILD_ID, 'Conflict remote'),
+    ])
+    const mixed = mergePortableBookmarks(
+      mixedLocal,
+      mixedIncoming,
+      mixedBase,
+      { [ROOT_ID]: ROOT_ID, [CHILD_ID]: CHILD_ID },
+      'append',
+    )
+    assert.equal(mixed.updated, 1)
+    assert.equal(mixed.conflicts, 1)
+    const allIds = []
+    const collect = items => items.forEach(item => { allIds.push(item.id); collect(item.subs || []) })
+    collect(mixed.bookmarks)
+    assert.equal(new Set(allIds).size, allIds.length)
   })
 
   it('propagates an unchanged remote deletion and supports explicit overwrite', () => {
